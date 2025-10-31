@@ -1,0 +1,52 @@
+# Detection Task Configuration
+# Task type: SOURCE (no inputs, only output)
+# Chain: 5 (Detection chain)
+
+task:
+  name: "detection"
+  type: "SOURCE"
+  period_ms: 100
+  chainId: [5]
+
+communication:
+  method: "SHM"
+
+  # SOURCE task only has outputs
+  outputs:
+    size: 768000  # 750KB (TaskHeader + AccumulatedChain + data)
+
+runtime:
+  execution_phases:
+    - name: "preprocessing"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 6354526
+        - arch: "x86"
+          ticks: 6354526
+        - arch: "agx-orin"
+          ticks: 7200000
+        - arch: "rpi4"
+          ticks: 12000000
+
+    - name: "gpu_inference"
+      type: "GPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 174000000
+        - arch: "x86"
+          ticks: 174000000
+        - arch: "agx-orin"
+          ticks: 200000000
+
+    - name: "postprocessing"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 1816000
+        - arch: "x86"
+          ticks: 1816000
+        - arch: "agx-orin"
+          ticks: 2000000
+        - arch: "rpi4"
+          ticks: 3600000

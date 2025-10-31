@@ -1,0 +1,36 @@
+task:
+  name: "planner"
+  id: 10
+  type: "SINK"
+  period: 15
+  ticks: 24873529
+  chainId: [1, 3, 4, 5]    # multiple chains converge
+
+scheduling:
+  policy: "FIFO"
+  priority: 99
+  core: 17
+
+communication:
+  inputs:
+    - source: "sfm"
+      service: "sfm-service:5556"
+      payload_size: 24576
+      chainId: 3
+    - source: "lane"
+      service: "lane-service:5557"
+      payload_size: 32768
+      chainId: 4
+    - source: "detection"
+      service: "detection-service:5558"
+      payload_size: 768000
+      chainId: 5
+    - source: "ekf"
+      service: "ekf-service:5559"
+      payload_size: 5120
+      chainId: 1
+
+logging:
+  individual: true
+  e2e: true               # SINK task는 E2E 로깅 수행
+  e2e_chains: [1, 3, 4, 5] # E2E 측정 대상 chains
