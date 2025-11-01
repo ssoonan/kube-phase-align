@@ -90,6 +90,14 @@ add_executable(task-runner
     ${LOGGER_SOURCES}
 )
 
+# Create simple chain test
+add_executable(test-simple-chain
+    src/test_simple_chain.cpp
+    ${CORE_SOURCES}
+    ${WORKLOAD_SOURCES}
+    ${COMMUNICATOR_SOURCES}
+)
+
 # Link libraries
 target_link_libraries(task-runner
     PRIVATE
@@ -98,6 +106,13 @@ target_link_libraries(task-runner
     spdlog::spdlog
     Threads::Threads
     rt  # for real-time functions
+)
+
+target_link_libraries(test-simple-chain
+    PRIVATE
+    yaml-cpp
+    Threads::Threads
+    rt
 )
 
 # Enable testing
