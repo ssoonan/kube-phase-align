@@ -55,7 +55,7 @@ include_directories(
 # Source files
 set(CORE_SOURCES
     src/core/Utils.cpp
-    # src/core/TaskConfig.cpp  # TODO: implement
+    src/core/TaskConfig.cpp
     # src/core/TaskRunner.cpp  # TODO: implement
     # src/core/TaskFactory.cpp  # TODO: implement
     # src/core/TaskHeader.cpp  # Header-only, no cpp needed
@@ -67,8 +67,8 @@ set(SCHEDULER_SOURCES
 
 set(WORKLOAD_SOURCES
     src/workloads/SourceWorkload.cpp
-    # src/workloads/MiddleWorkload.cpp  # TODO: implement
-    # src/workloads/SinkWorkload.cpp  # TODO: implement
+    src/workloads/MiddleWorkload.cpp
+    src/workloads/SinkWorkload.cpp
 )
 
 set(COMMUNICATOR_SOURCES

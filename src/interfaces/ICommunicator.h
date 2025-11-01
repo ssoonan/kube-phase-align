@@ -62,6 +62,13 @@ public:
     virtual size_t getMTU() const = 0;
 
     /**
+     * @brief Get input data pointer for zero-copy access (MIDDLE/SINK tasks)
+     * @param input_index Index of input source (0-based)
+     * @return Pointer to input data, or nullptr if not available
+     */
+    virtual const uint8_t* getInputData(int input_index) = 0;
+
+    /**
      * @brief Shutdown and cleanup communication resources
      */
     virtual void shutdown() = 0;

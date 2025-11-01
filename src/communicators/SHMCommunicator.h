@@ -98,7 +98,7 @@ public:
      * @param input_index Input index (0-based)
      * @return Pointer to current buffer, nullptr if invalid
      */
-    const uint8_t* getInputData(int input_index);
+    const uint8_t* getInputData(int input_index) override;
 
     /**
      * @brief Get number of inputs
