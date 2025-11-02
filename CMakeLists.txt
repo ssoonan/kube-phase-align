@@ -62,7 +62,7 @@ set(CORE_SOURCES
 )
 
 set(SCHEDULER_SOURCES
-    # src/schedulers/FIFOScheduler.cpp  # TODO: implement
+    src/schedulers/FIFOScheduler.cpp
 )
 
 set(WORKLOAD_SOURCES
@@ -137,6 +137,20 @@ add_executable(test-chain1
 )
 
 target_link_libraries(test-chain1
+    PRIVATE
+    yaml-cpp
+    Threads::Threads
+    rt
+)
+
+# Create scheduler test
+add_executable(test-scheduler
+    src/test_scheduler.cpp
+    ${CORE_SOURCES}
+    ${SCHEDULER_SOURCES}
+)
+
+target_link_libraries(test-scheduler
     PRIVATE
     yaml-cpp
     Threads::Threads
