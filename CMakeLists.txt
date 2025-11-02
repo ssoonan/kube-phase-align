@@ -159,6 +159,22 @@ target_link_libraries(test-scheduler
     rt
 )
 
+# Create source workload periodic test
+add_executable(test-source-periodic
+    src/test_source_periodic.cpp
+    ${CORE_SOURCES}
+    ${SCHEDULER_SOURCES}
+    ${WORKLOAD_SOURCES}
+    ${COMMUNICATOR_SOURCES}
+)
+
+target_link_libraries(test-source-periodic
+    PRIVATE
+    yaml-cpp
+    Threads::Threads
+    rt
+)
+
 # Enable testing
 # TODO: Uncomment when tests are ready
 # enable_testing()
