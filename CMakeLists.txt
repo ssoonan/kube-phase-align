@@ -128,6 +128,21 @@ target_link_libraries(test-taskconfig
     rt
 )
 
+# Create Chain 1 test
+add_executable(test-chain1
+    src/test_chain1.cpp
+    ${CORE_SOURCES}
+    ${WORKLOAD_SOURCES}
+    ${COMMUNICATOR_SOURCES}
+)
+
+target_link_libraries(test-chain1
+    PRIVATE
+    yaml-cpp
+    Threads::Threads
+    rt
+)
+
 # Enable testing
 # TODO: Uncomment when tests are ready
 # enable_testing()
