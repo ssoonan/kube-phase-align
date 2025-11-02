@@ -1,4 +1,5 @@
 #include "workloads/SourceWorkload.h"
+#include "schedulers/FIFOScheduler.h"
 #include "core/Utils.h"
 #include <cstring>
 #include <iostream>
@@ -6,7 +7,9 @@
 
 SourceWorkload::SourceWorkload()
     : task_sequence_(0),
-      first_task_recorded_(false) {
+      first_task_recorded_(false),
+      should_stop_(false),
+      iteration_count_(0) {
     std::memset(&first_task_start_, 0, sizeof(first_task_start_));
 }
 
@@ -173,4 +176,53 @@ void SourceWorkload::fillOutputPayload() {
     for (size_t i = 0; i < payload_size; i++) {
         data[i] = static_cast<uint8_t>((i + task_sequence_) % 256);
     }
+}
+
+void SourceWorkload::run(uint64_t max_iterations) {
+    // Create and initialize scheduler
+    scheduler_ = std::make_shared<FIFOScheduler>();
+
+    SchedulingConfig sched_config;
+    sched_config.period_ms = config_.period_ms;
+    sched_config.priority = 99;
+    sched_config.offset_for_phase_ms = config_.offset_for_phase_ms;
+    sched_config.hyper_period_ms = config_.hyper_period_ms;
+    sched_config.sched_type = config_.sched_type;
+
+    if (!scheduler_->initialize(sched_config)) {
+        std::cerr << "[" << config_.name << "] Failed to initialize scheduler" << std::endl;
+        return;
+    }
+
+    std::cout << "[" << config_.name << "] Starting periodic execution loop..." << std::endl;
+
+    iteration_count_ = 0;
+    should_stop_ = false;
+
+    while (!should_stop_) {
+        // Wait for next period
+        if (!scheduler_->waitNextCycle()) {
+            std::cerr << "[" << config_.name << "] Scheduler wait failed" << std::endl;
+            break;
+        }
+
+        // Execute one iteration
+        execute();
+
+        iteration_count_++;
+
+        // Check max iterations
+        if (max_iterations > 0 && iteration_count_ >= max_iterations) {
+            std::cout << "[" << config_.name << "] Reached max iterations (" 
+                      << max_iterations << ")" << std::endl;
+            break;
+        }
+    }
+
+    std::cout << "[" << config_.name << "] Stopped after " 
+              << iteration_count_ << " iterations" << std::endl;
+}
+
+void SourceWorkload::stop() {
+    should_stop_ = true;
 }

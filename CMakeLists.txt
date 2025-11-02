@@ -94,6 +94,7 @@ add_executable(task-runner
 add_executable(test-simple-chain
     src/test_simple_chain.cpp
     ${CORE_SOURCES}
+    ${SCHEDULER_SOURCES}
     ${WORKLOAD_SOURCES}
     ${COMMUNICATOR_SOURCES}
 )
@@ -132,6 +133,7 @@ target_link_libraries(test-taskconfig
 add_executable(test-chain1
     src/test_chain1.cpp
     ${CORE_SOURCES}
+    ${SCHEDULER_SOURCES}
     ${WORKLOAD_SOURCES}
     ${COMMUNICATOR_SOURCES}
 )
