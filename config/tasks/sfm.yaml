@@ -1,0 +1,40 @@
+task:
+  name: "sfm"
+  type: "SOURCE"
+  period_ms: 33
+  chainId: [3]
+
+communication:
+  method: "SHM"
+  outputs:
+    size: 24576  # 24KB (Matrix_SFM_host)
+
+runtime:
+  execution_phases:
+    - name: "preprocessing"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 6355142
+        - arch: "x86"
+          ticks: 6355142
+        - arch: "agx-orin"
+          ticks: 6355142
+    - name: "main_function"
+      type: "GPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 11850000
+        - arch: "x86"
+          ticks: 11850000
+        - arch: "agx-orin"
+          ticks: 11850000
+    - name: "postprocessing"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 7064516
+        - arch: "x86"
+          ticks: 7064516
+        - arch: "agx-orin"
+          ticks: 7064516

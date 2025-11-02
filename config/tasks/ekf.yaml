@@ -1,7 +1,7 @@
 task:
   name: "ekf"
   type: "MIDDLE"
-  period_ms: 33
+  period_ms: 15
   chainId: [1]
 
 communication:
@@ -10,16 +10,16 @@ communication:
     - source_task: "localization"
       size: 3072  # 3KB
   outputs:
-    size: 5120  # 5KB
+    size: 6144  # 6KB (Vehicle_status, x_car, y_car, yaw_car, vel_car, yaw_rate)
 
 runtime:
   execution_phases:
-    - name: "kalman_filter"
+    - name: "complete"
       type: "CPU"
       ticks:
         - arch: "aadp"
-          ticks: 8000000
-        - arch: "agx-orin"
-          ticks: 10000000
+          ticks: 8858959
         - arch: "x86"
-          ticks: 9000000
+          ticks: 8858959
+        - arch: "agx-orin"
+          ticks: 8858959

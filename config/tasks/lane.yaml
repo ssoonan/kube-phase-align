@@ -1,0 +1,40 @@
+task:
+  name: "lane"
+  type: "SOURCE"
+  period_ms: 66
+  chainId: [4]
+
+communication:
+  method: "SHM"
+  outputs:
+    size: 256  # Lane_boundaries_host
+
+runtime:
+  execution_phases:
+    - name: "preprocessing"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 7051367
+        - arch: "x86"
+          ticks: 7051367
+        - arch: "agx-orin"
+          ticks: 7051367
+    - name: "main_function"
+      type: "GPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 41000000
+        - arch: "x86"
+          ticks: 41000000
+        - arch: "agx-orin"
+          ticks: 41000000
+    - name: "postprocessing"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 8199496
+        - arch: "x86"
+          ticks: 8199496
+        - arch: "agx-orin"
+          ticks: 8199496

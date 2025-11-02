@@ -1,5 +1,4 @@
 Task_Name,Task_Type,Component,Period_ms,Original_Denver_Ticks_Max,Converted_Ticks,Frequency_MHz,Execution_Time_ms,Processing_Unit,Total_Data_Size_Bytes,Total_Data_Size_KB,Total_Data_Size_MB,Data_Labels
-OS_Overhead,Simple,Complete,100,100000000.0,100000000.0,2900,34.482759,Denver_CPU,0,0.0,0.0,
 Lidar_Grabber,Simple,Complete,33,21736000.0,21736000.0,2900,7.495172,Denver_CPU,2048000,2000.0,1.953125,"Cloud_map_host(1500kB), Occupancy_grid_host(500kB)"
 DASM,Simple,Complete,5,2599996.0,2599996.0,2900,0.89655,Denver_CPU,2048,2.0,0.001953125,"speed_objective(1kB), steer_objective(1kB)"
 CANbus_polling,Simple,Complete,10,1199744.0,1199744.0,2900,0.413705,Denver_CPU,1024,1.0,0.0009765625,Vehicle_status_host(1kB)

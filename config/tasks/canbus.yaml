@@ -1,0 +1,22 @@
+task:
+  name: "canbus"
+  type: "SOURCE"
+  period_ms: 10
+  chainId: [0]  # CANbus - system-wide data
+
+communication:
+  method: "SHM"
+  outputs:
+    size: 1024  # 1KB (Vehicle_status_host)
+
+runtime:
+  execution_phases:
+    - name: "complete"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 1199744
+        - arch: "x86"
+          ticks: 1199744
+        - arch: "agx-orin"
+          ticks: 1199744

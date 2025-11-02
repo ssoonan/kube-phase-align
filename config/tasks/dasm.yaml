@@ -1,0 +1,22 @@
+task:
+  name: "dasm"
+  type: "SOURCE"
+  period_ms: 5
+  chainId: [2]  # DASM chain
+
+communication:
+  method: "SHM"
+  outputs:
+    size: 2048  # 2KB (speed_objective + steer_objective)
+
+runtime:
+  execution_phases:
+    - name: "complete"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 2599996
+        - arch: "x86"
+          ticks: 2599996
+        - arch: "agx-orin"
+          ticks: 2599996

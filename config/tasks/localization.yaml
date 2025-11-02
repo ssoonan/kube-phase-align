@@ -1,16 +1,16 @@
 task:
   name: "localization"
   type: "MIDDLE"
-  period_ms: 33
+  period_ms: 400  # CLAUDE.md에서 정의된 period
   chainId: [1]
 
 communication:
   method: "SHM"
   inputs:
     - source_task: "lidar-grabber"
-      size: 1536000  # 1.5MB
+      size: 2048000  # 2MB
   outputs:
-    size: 3072  # 3KB
+    size: 3072  # 3KB (x_car, y_car, yaw_car)
 
 runtime:
   execution_phases:
@@ -18,8 +18,26 @@ runtime:
       type: "CPU"
       ticks:
         - arch: "aadp"
-          ticks: 10000000
-        - arch: "agx-orin"
-          ticks: 12500000
+          ticks: 16431488
         - arch: "x86"
-          ticks: 11000000
+          ticks: 16431488
+        - arch: "agx-orin"
+          ticks: 16431488
+    - name: "main_function"
+      type: "GPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 186000000
+        - arch: "x86"
+          ticks: 186000000
+        - arch: "agx-orin"
+          ticks: 186000000
+    - name: "postprocessing"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 12599994
+        - arch: "x86"
+          ticks: 12599994
+        - arch: "agx-orin"
+          ticks: 12599994

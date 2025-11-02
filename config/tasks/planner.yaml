@@ -8,22 +8,22 @@ communication:
   method: "SHM"
   inputs:
     - source_task: "ekf"
-      size: 5120  # Chain 1
+      size: 6144  # Chain 1
     - source_task: "sfm"
       size: 24576  # Chain 3
     - source_task: "lane"
-      size: 32768  # Chain 4
+      size: 256  # Chain 4
     - source_task: "detection"
       size: 768000  # Chain 5
 
 runtime:
   execution_phases:
-    - name: "path_planning"
+    - name: "complete"
       type: "CPU"
       ticks:
         - arch: "aadp"
           ticks: 24873529
-        - arch: "agx-orin"
-          ticks: 31000000
         - arch: "x86"
-          ticks: 27000000
+          ticks: 24873529
+        - arch: "agx-orin"
+          ticks: 24873529

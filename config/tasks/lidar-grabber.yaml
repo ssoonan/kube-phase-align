@@ -7,16 +7,16 @@ task:
 communication:
   method: "SHM"
   outputs:
-    size: 1536000  # 1.5MB
+    size: 2048000  # 2MB (Cloud_map_host 1500kB + Occupancy_grid_host 500kB)
 
 runtime:
   execution_phases:
-    - name: "sensor_acquisition"
+    - name: "complete"
       type: "CPU"
       ticks:
         - arch: "aadp"
-          ticks: 5000000
-        - arch: "agx-orin"
-          ticks: 6000000
+          ticks: 21736000
         - arch: "x86"
-          ticks: 5500000
+          ticks: 21736000
+        - arch: "agx-orin"
+          ticks: 21736000
