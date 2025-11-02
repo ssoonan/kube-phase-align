@@ -1,0 +1,25 @@
+task:
+  name: "ekf"
+  type: "MIDDLE"
+  period_ms: 33
+  chainId: [1]
+
+communication:
+  method: "SHM"
+  inputs:
+    - source_task: "localization"
+      size: 3072  # 3KB
+  outputs:
+    size: 5120  # 5KB
+
+runtime:
+  execution_phases:
+    - name: "kalman_filter"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 8000000
+        - arch: "agx-orin"
+          ticks: 10000000
+        - arch: "x86"
+          ticks: 9000000

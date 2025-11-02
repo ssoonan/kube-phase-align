@@ -1,35 +1,25 @@
 task:
   name: "localization"
-  id: 2
   type: "MIDDLE"
-  period: 33
-  ticks: 10000000
-  chainId: 1
-
-scheduling:
-  policy: "FIFO"
-  priority: 99
-  core: 22
+  period_ms: 33
+  chainId: [1]
 
 communication:
+  method: "SHM"
   inputs:
-    - source: "lidar-grabber"
-      service: "lidar-grabber-service:5555"
-      payload_size: 24576
-      chainId: 1
+    - source_task: "lidar-grabber"
+      size: 1536000  # 1.5MB
   outputs:
-    - target: "ekf"
-      service: "ekf-service:5560"
-      payload_size: 32768
-      protocol: "UDP"
+    size: 3072  # 3KB
 
 runtime:
   execution_phases:
-    - name: "localization_processing"
-      ticks: 10000000
+    - name: "preprocessing"
       type: "CPU"
-
-logging:
-  individual: true
-  middle: true             # MIDDLE task logs partial response time
-  e2e: false
+      ticks:
+        - arch: "aadp"
+          ticks: 10000000
+        - arch: "agx-orin"
+          ticks: 12500000
+        - arch: "x86"
+          ticks: 11000000

@@ -1,0 +1,22 @@
+task:
+  name: "lidar-grabber"
+  type: "SOURCE"
+  period_ms: 33
+  chainId: [1]
+
+communication:
+  method: "SHM"
+  outputs:
+    size: 1536000  # 1.5MB
+
+runtime:
+  execution_phases:
+    - name: "sensor_acquisition"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 5000000
+        - arch: "agx-orin"
+          ticks: 6000000
+        - arch: "x86"
+          ticks: 5500000

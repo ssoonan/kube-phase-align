@@ -115,6 +115,19 @@ target_link_libraries(test-simple-chain
     rt
 )
 
+# Create TaskConfig parser test
+add_executable(test-taskconfig
+    src/test_taskconfig.cpp
+    ${CORE_SOURCES}
+)
+
+target_link_libraries(test-taskconfig
+    PRIVATE
+    yaml-cpp
+    Threads::Threads
+    rt
+)
+
 # Enable testing
 # TODO: Uncomment when tests are ready
 # enable_testing()
