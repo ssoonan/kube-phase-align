@@ -1,11 +1,13 @@
 #include "workloads/SinkWorkload.h"
+#include "schedulers/FIFOScheduler.h"
 #include "core/Utils.h"
 #include <cstring>
 #include <iostream>
 #include <ctime>
 
 SinkWorkload::SinkWorkload()
-    : task_sequence_(0), first_task_recorded_(false) {
+    : task_sequence_(0), first_task_recorded_(false),
+      should_stop_(false), iteration_count_(0) {
     std::memset(&first_task_start_, 0, sizeof(first_task_start_));
 }
 
@@ -119,4 +121,48 @@ void SinkWorkload::logE2ELatencies(const std::vector<AccumulatedChain>& chains, 
                   << ", Latency:" << e2e_latency_us << "us" << std::endl;
     }
     std::cout << "[" << config_.name << "] =====================" << std::endl;
+}
+
+void SinkWorkload::run(uint64_t max_iterations) {
+    scheduler_ = std::make_shared<FIFOScheduler>();
+
+    SchedulingConfig sched_config;
+    sched_config.period_ms = config_.period_ms;
+    sched_config.priority = 99;
+    sched_config.offset_for_phase_ms = config_.offset_for_phase_ms;
+    sched_config.hyper_period_ms = config_.hyper_period_ms;
+    sched_config.sched_type = config_.sched_type;
+
+    if (!scheduler_->initialize(sched_config)) {
+        std::cerr << "[" << config_.name << "] Failed to initialize scheduler" << std::endl;
+        return;
+    }
+
+    std::cout << "[" << config_.name << "] Starting periodic execution loop..." << std::endl;
+
+    iteration_count_ = 0;
+    should_stop_ = false;
+
+    while (!should_stop_) {
+        if (!scheduler_->waitNextCycle()) {
+            std::cerr << "[" << config_.name << "] Scheduler wait failed" << std::endl;
+            break;
+        }
+
+        execute();
+        iteration_count_++;
+
+        if (max_iterations > 0 && iteration_count_ >= max_iterations) {
+            std::cout << "[" << config_.name << "] Reached max iterations (" 
+                      << max_iterations << ")" << std::endl;
+            break;
+        }
+    }
+
+    std::cout << "[" << config_.name << "] Stopped after " 
+              << iteration_count_ << " iterations" << std::endl;
+}
+
+void SinkWorkload::stop() {
+    should_stop_ = true;
 }
