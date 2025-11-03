@@ -175,6 +175,22 @@ target_link_libraries(test-source-periodic
     rt
 )
 
+# Create Chain 1 periodic test
+add_executable(test-chain1-periodic
+    src/test_chain1_periodic.cpp
+    ${CORE_SOURCES}
+    ${SCHEDULER_SOURCES}
+    ${WORKLOAD_SOURCES}
+    ${COMMUNICATOR_SOURCES}
+)
+
+target_link_libraries(test-chain1-periodic
+    PRIVATE
+    yaml-cpp
+    Threads::Threads
+    rt
+)
+
 # Enable testing
 # TODO: Uncomment when tests are ready
 # enable_testing()
