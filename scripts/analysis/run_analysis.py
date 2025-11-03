@@ -23,30 +23,25 @@ from pathlib import Path
 def analyze_environment(env_name, logs_path, output_path):
     """특정 환경의 로그 데이터를 분석합니다."""
     print(f"🚀 {env_name} 환경 성능 분석 시작...")
-    
+
     # 환경별 분석기 생성
-    analyzer = ContainerDataAnalyzer(data_dir=".", output_dir=output_path)
-    
-    # 환경별 로그 파일 검색
-    e2e_files = glob.glob(f"{logs_path}/e2e_response_chain_*.txt")
-    individual_files = glob.glob(f"{logs_path}/individual_response_chain_*.txt")
-    response_files = glob.glob(f"{logs_path}/response_time_*.txt")
-    
-    if not e2e_files and not individual_files and not response_files:
+    analyzer = ContainerDataAnalyzer(data_dir=logs_path, output_dir=output_path)
+
+    # 환경별 로그 파일 검색 (CSV 형식으로 변경)
+    e2e_files = glob.glob(f"{logs_path}/e2e_chain_*.csv")
+    individual_files = glob.glob(f"{logs_path}/individual_task_*.csv")
+
+    if not e2e_files and not individual_files:
         print(f"⚠️  {env_name} 환경에 로그 파일이 없습니다. 건너뜁니다.")
         return False
-    
+
     print(f"📁 발견된 E2E 파일: {len(e2e_files)}개")
     for file in e2e_files:
-        print(f"   - {file}")
-    
-    print(f"📁 발견된 Individual Response 파일: {len(individual_files)}개")
+        print(f"   - {os.path.basename(file)}")
+
+    print(f"📁 발견된 Individual Task 파일: {len(individual_files)}개")
     for file in individual_files:
-        print(f"   - {file}")
-    
-    print(f"📁 발견된 Response Time 파일: {len(response_files)}개")
-    for file in response_files:
-        print(f"   - {file}")
+        print(f"   - {os.path.basename(file)}")
     
     print("\n" + "="*60)
     
@@ -54,89 +49,57 @@ def analyze_environment(env_name, logs_path, output_path):
     if e2e_files:
         print("📊 E2E Response Time 분석 중...")
         for file in e2e_files:
-            # 파일명에서 체인 ID 추출 (e2e_response_chain_1.txt -> Chain 1)
+            # 파일명에서 체인 ID 추출 (e2e_chain_1.csv -> Chain 1)
             import re
             match = re.search(r'chain_(\d+)', file)
             if match:
                 chain_id = match.group(1)
                 chain_name = f"{env_name} Chain {chain_id}"
             else:
-                chain_name = f"{env_name} " + file.split('/')[-1].replace('.txt', '').replace('_', ' ').title()
+                chain_name = f"{env_name} " + os.path.basename(file).replace('.csv', '').replace('_', ' ').title()
             print(f"\n🔍 분석 중: {chain_name}")
-            
+
             # 데이터 로드
-            df = analyzer.load_e2e_response_data(file)
+            df = analyzer.load_e2e_response_data(os.path.basename(file))
             if df is not None:
                 # 히스토그램 생성
                 analyzer.plot_e2e_response_time_histogram(df, chain_name, save_plot=True)
-                # 시계열 플롯 생성  
+                # 시계열 플롯 생성
                 analyzer.plot_e2e_time_series(df, chain_name, save_plot=True)
     
     # Individual 태스크 데이터 분석
     if individual_files:
         print("\n📊 Individual Task Response Time 분석 중...")
         all_individual_stats = []  # 모든 개별 태스크 통계를 저장할 리스트
-        
+
         for file in individual_files:
-            # 파일명에서 체인 ID 추출
+            # 파일명에서 태스크 이름 추출 (individual_task_detection.csv -> detection)
             import re
-            match = re.search(r'chain_(\d+)', file)
+            filename = os.path.basename(file)
+            match = re.search(r'individual_task_(.+?)\.csv', filename)
             if match:
-                chain_id = int(match.group(1))
-                chain_name = f"{env_name} Chain {chain_id}"
+                task_name = match.group(1)
+                chain_name = f"{env_name} {task_name.title()}"
             else:
-                chain_name = f"{env_name} " + file.split('/')[-1].replace('.txt', '').replace('_', ' ').title()
+                chain_name = f"{env_name} " + filename.replace('.csv', '').replace('_', ' ').title()
             print(f"\n🔍 분석 중: {chain_name}")
-            
+
             # 데이터 로드
-            df = analyzer.load_individual_response_data(file)
+            df = analyzer.load_individual_response_data(filename)
             if df is not None:
                 # 개별 태스크 PDF/CDF 플롯 생성
                 analyzer.plot_individual_task_response_pdf_cdf(df, chain_name, save_plot=True)
-                
+
                 # 개별 태스크 통계 계산
                 stats_df = analyzer.calculate_individual_task_statistics(df, chain_name)
                 if stats_df is not None:
                     all_individual_stats.append(stats_df)
-        
+
         # 모든 개별 태스크 통계를 하나의 CSV로 저장
         if all_individual_stats:
             combined_stats = pd.concat(all_individual_stats, ignore_index=True)
             csv_filename = f"individual_task_statistics_{env_name.lower().replace(' ', '_')}.csv"
             analyzer.export_individual_task_statistics_to_csv(combined_stats, csv_filename)
-    
-    # 개별 태스크 데이터 분석 (기존 response_time 파일들)
-    if response_files:
-        print("\n📊 기존 Response Time 데이터 분석 중...")
-        all_legacy_stats = []  # 기존 파일들의 통계를 저장할 리스트
-        
-        for file in response_files:
-            # 파일명에서 체인 이름 추출
-            chain_name = f"{env_name} " + file.split('/')[-1].replace('response_time_', '').replace('.txt', '').replace('_', ' ').title()
-            print(f"\n🔍 분석 중: {chain_name}")
-            
-            # 데이터 로드
-            df = analyzer.load_individual_response_data(file)
-            if df is not None:
-                # 타임라인 플롯 생성 (비활성화됨)
-                # analyzer.plot_individual_task_timeline(df, chain_name, max_samples=200, save_plot=True)
-                # 태스크 비교 박스플롯 생성
-                analyzer.plot_task_response_comparison(df, save_plot=True)
-                # 개별 태스크 PDF/CDF 플롯 생성
-                analyzer.plot_individual_task_response_pdf_cdf(df, chain_name, save_plot=True)
-                # 모든 태스크 비교 PDF/CDF 플롯 생성 (비활성화됨)
-                # analyzer.plot_all_tasks_comparison_pdf_cdf(df, chain_name, save_plot=True)
-                
-                # 개별 태스크 통계 계산
-                stats_df = analyzer.calculate_individual_task_statistics(df, chain_name)
-                if stats_df is not None:
-                    all_legacy_stats.append(stats_df)
-        
-        # 기존 파일들의 통계를 별도 CSV로 저장
-        if all_legacy_stats:
-            combined_legacy_stats = pd.concat(all_legacy_stats, ignore_index=True)
-            csv_filename = f"legacy_task_statistics_{env_name.lower().replace(' ', '_')}.csv"
-            analyzer.export_individual_task_statistics_to_csv(combined_legacy_stats, csv_filename)
     
     print(f"\n✅ {env_name} 환경 분석 완료!")
     return True

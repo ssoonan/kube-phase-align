@@ -26,10 +26,10 @@ class ContainerDataAnalyzer:
     
     def load_e2e_response_data(self, filename):
         """
-        E2E response time 데이터를 로드합니다.
+        E2E response time 데이터를 로드합니다. (CSV 형식)
 
         Args:
-            filename (str): E2E response time 파일명 (예: 'e2e_response_time_chain_5.txt')
+            filename (str): E2E response time 파일명 (예: 'e2e_chain_5.csv')
 
         Returns:
             pd.DataFrame: 로드된 데이터프레임
@@ -37,36 +37,17 @@ class ContainerDataAnalyzer:
         file_path = self.data_dir / filename
 
         try:
-            # 파일을 읽어서 파싱
-            data = []
-            with open(file_path, 'r') as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
+            # CSV 파일 로드
+            df = pd.read_csv(file_path)
 
-                    # 각 라인을 파싱
-                    parts = line.split(',')
-                    if len(parts) >= 4:
-                        task_type = parts[0]
+            # e2e_latency_us를 e2e_response_time_us로 이름 변경 (호환성)
+            if 'e2e_latency_us' in df.columns:
+                df['e2e_response_time_us'] = df['e2e_latency_us']
+                df['e2e_response_time_ms'] = df['e2e_latency_us'] / 1000
 
-                        # key=value 형식의 데이터 추출
-                        row_data = {'task_type': task_type}
-                        for part in parts[1:]:
-                            if '=' in part:
-                                key, value = part.split('=', 1)
-                                try:
-                                    row_data[key] = float(value)
-                                except ValueError:
-                                    row_data[key] = value
-
-                        data.append(row_data)
-
-            df = pd.DataFrame(data)
-
-            # 컬럼명 정리
-            if 'e2e_response_time_us' in df.columns:
-                df['e2e_response_time_ms'] = df['e2e_response_time_us'] / 1000
+            # task_name을 task_type으로 이름 변경 (호환성)
+            if 'task_name' in df.columns:
+                df['task_type'] = df['task_name']
 
             # Filter out outliers > 1000ms (1,000,000 μs)
             original_count = len(df)
@@ -88,56 +69,37 @@ class ContainerDataAnalyzer:
     
     def load_individual_response_data(self, filename):
         """
-        개별 태스크 response time 데이터를 로드합니다.
-        
+        개별 태스크 response time 데이터를 로드합니다. (CSV 형식)
+
         Args:
-            filename (str): 개별 response time 파일명 (예: 'response_time_chain_1.txt')
-            
+            filename (str): 개별 response time 파일명 (예: 'individual_task_detection.csv')
+
         Returns:
             pd.DataFrame: 로드된 데이터프레임
         """
         file_path = self.data_dir / filename
-        
+
         try:
-            # 파일을 읽어서 파싱
-            data = []
-            with open(file_path, 'r') as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    
-                    # 각 라인을 파싱
-                    parts = line.split(',')
-                    if len(parts) >= 2:
-                        task_type = parts[0]
-                        
-                        # key=value 형식의 데이터 추출
-                        row_data = {'task_type': task_type}
-                        for part in parts[1:]:
-                            if '=' in part:
-                                key, value = part.split('=', 1)
-                                try:
-                                    row_data[key] = float(value)
-                                except ValueError:
-                                    row_data[key] = value
-                        
-                        data.append(row_data)
-            
-            df = pd.DataFrame(data)
-            
+            # CSV 파일 로드
+            df = pd.read_csv(file_path)
+
+            # task_name을 task_type으로 이름 변경 (호환성)
+            if 'task_name' in df.columns:
+                df['task_type'] = df['task_name']
+
             # 마이크로초를 밀리초로 변환
             if 'response_time_us' in df.columns:
                 df['response_time_ms'] = df['response_time_us'] / 1000
             if 'arrival_time_us' in df.columns:
                 df['arrival_time_ms'] = df['arrival_time_us'] / 1000
-            if 'end_time_us' in df.columns:
-                df['end_time_ms'] = df['end_time_us'] / 1000
-            
+            if 'completion_time_us' in df.columns:
+                df['end_time_ms'] = df['completion_time_us'] / 1000
+                df['end_time_us'] = df['completion_time_us']  # 호환성
+
             print(f"✅ 개별 태스크 데이터 로드 완료: {len(df)}개 샘플")
             print(f"📋 컬럼: {list(df.columns)}")
             return df
-            
+
         except Exception as e:
             print(f"❌ 파일 로드 실패 ({filename}): {e}")
             return None
