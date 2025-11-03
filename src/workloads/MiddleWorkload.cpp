@@ -47,13 +47,6 @@ void MiddleWorkload::execute() {
         std::vector<AccumulatedChain> all_chains = collectAccumulatedChains();
         DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << all_chains.size() << " chains" << std::endl;
 
-        // // Guard against empty chains - avoid invalid memory access
-        // if (all_chains.empty()) {
-        //     DEBUG_LOG_CERR << "[MiddleWorkload] WARNING: No input chains collected, skipping execution" << std::endl;
-        //     task_sequence_++;
-        //     return;
-        // }
-
         executeSimulationPhases();
 
         uint32_t task_id = Utils::calculateTaskId(config_.name);
