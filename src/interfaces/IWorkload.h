@@ -6,6 +6,8 @@
 
 // Forward declarations
 struct TaskConfig;
+class ICommunicator;
+class ILogger;
 
 /**
  * @brief Task types based on their role in the chain
@@ -31,6 +33,18 @@ public:
      * @return true if initialization successful, false otherwise
      */
     virtual bool initialize(const TaskConfig& config) = 0;
+
+    /**
+     * @brief Set communicator for this workload
+     * @param communicator Shared pointer to communicator instance
+     */
+    virtual void setCommunicator(std::shared_ptr<ICommunicator> communicator) = 0;
+
+    /**
+     * @brief Set logger for this workload
+     * @param logger Shared pointer to logger instance
+     */
+    virtual void setLogger(std::shared_ptr<ILogger> logger) = 0;
 
     /**
      * @brief Execute the main task workload
