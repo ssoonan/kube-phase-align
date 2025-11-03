@@ -101,16 +101,6 @@ set(LOGGER_SOURCES
     src/loggers/AsyncLogger.cpp
 )
 
-# Create main executable (legacy test)
-add_executable(task-runner
-    src/main.cpp
-    ${CORE_SOURCES}
-    ${SCHEDULER_SOURCES}
-    ${WORKLOAD_SOURCES}
-    ${COMMUNICATOR_SOURCES}
-    ${LOGGER_SOURCES}
-)
-
 # Create production task-runner executable
 add_executable(task-runner-main
     src/task_runner_main.cpp
@@ -126,25 +116,7 @@ add_executable(logger-server
     src/logger_server.cpp
 )
 
-# Create simple chain test
-add_executable(test-simple-chain
-    src/test_simple_chain.cpp
-    ${CORE_SOURCES}
-    ${SCHEDULER_SOURCES}
-    ${WORKLOAD_SOURCES}
-    ${COMMUNICATOR_SOURCES}
-)
-
 # Link libraries
-target_link_libraries(task-runner
-    PRIVATE
-    nlohmann_json::nlohmann_json
-    yaml-cpp
-    spdlog::spdlog
-    Threads::Threads
-    rt  # for real-time functions
-)
-
 target_link_libraries(task-runner-main
     PRIVATE
     nlohmann_json::nlohmann_json
@@ -159,88 +131,6 @@ target_link_libraries(logger-server
     Threads::Threads
 )
 
-target_link_libraries(test-simple-chain
-    PRIVATE
-    yaml-cpp
-    Threads::Threads
-    rt
-)
-
-# Create TaskConfig parser test
-add_executable(test-taskconfig
-    src/test_taskconfig.cpp
-    ${CORE_SOURCES}
-)
-
-target_link_libraries(test-taskconfig
-    PRIVATE
-    yaml-cpp
-    Threads::Threads
-    rt
-)
-
-# Create Chain 1 test
-add_executable(test-chain1
-    src/test_chain1.cpp
-    ${CORE_SOURCES}
-    ${SCHEDULER_SOURCES}
-    ${WORKLOAD_SOURCES}
-    ${COMMUNICATOR_SOURCES}
-)
-
-target_link_libraries(test-chain1
-    PRIVATE
-    yaml-cpp
-    Threads::Threads
-    rt
-)
-
-# Create scheduler test
-add_executable(test-scheduler
-    src/test_scheduler.cpp
-    ${CORE_SOURCES}
-    ${SCHEDULER_SOURCES}
-)
-
-target_link_libraries(test-scheduler
-    PRIVATE
-    yaml-cpp
-    Threads::Threads
-    rt
-)
-
-# Create source workload periodic test
-add_executable(test-source-periodic
-    src/test_source_periodic.cpp
-    ${CORE_SOURCES}
-    ${SCHEDULER_SOURCES}
-    ${WORKLOAD_SOURCES}
-    ${COMMUNICATOR_SOURCES}
-)
-
-target_link_libraries(test-source-periodic
-    PRIVATE
-    yaml-cpp
-    Threads::Threads
-    rt
-)
-
-# Create Chain 1 periodic test
-add_executable(test-chain1-periodic
-    src/test_chain1_periodic.cpp
-    ${CORE_SOURCES}
-    ${SCHEDULER_SOURCES}
-    ${WORKLOAD_SOURCES}
-    ${COMMUNICATOR_SOURCES}
-)
-
-target_link_libraries(test-chain1-periodic
-    PRIVATE
-    yaml-cpp
-    Threads::Threads
-    rt
-)
-
 # Enable testing
 # TODO: Uncomment when tests are ready
 # enable_testing()
@@ -250,7 +140,7 @@ target_link_libraries(test-chain1-periodic
 # endif()
 
 # Install targets
-install(TARGETS task-runner task-runner-main logger-server
+install(TARGETS task-runner-main logger-server
     RUNTIME DESTINATION bin
 )
 
