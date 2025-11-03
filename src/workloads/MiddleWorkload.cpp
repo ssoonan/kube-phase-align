@@ -44,25 +44,24 @@ void MiddleWorkload::execute() {
         uint64_t arrival_time_us = calculateArrivalTime();
         DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
 
-        std::vector<AccumulatedChain> all_chains = collectAccumulatedChains();
-        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << all_chains.size() << " chains" << std::endl;
+        // ✅ Optimized: No vector allocation, direct pointer + count
+        AccumulatedChain* all_chains = nullptr;
+        uint32_t num_chains = collectAccumulatedChains(all_chains);
+        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << num_chains << " chains" << std::endl;
 
         executeSimulationPhases();
 
         uint32_t task_id = Utils::calculateTaskId(config_.name);
-        output_buffer_->resize(config_.communication.output_size);
+        // output_buffer_->resize(config_.communication.output_size);  // ✅ Removed: buffer already sized
 
         TaskHeader* header = output_buffer_->getHeader();
         header->current_task_id = task_id;
         header->payload_size = config_.communication.output_size;
         header->sequence_number = task_sequence_;
         header->timestamp = arrival_time_us;
-        header->num_chains = all_chains.size();
+        header->num_chains = num_chains;
 
-        AccumulatedChain* chains = output_buffer_->getChains();
-        for (size_t i = 0; i < all_chains.size(); i++) {
-            chains[i] = all_chains[i];
-        }
+        // ✅ No need to copy chains again - already in buffer from collectAccumulatedChains()
 
         fillOutputPayload();
 
@@ -81,34 +80,26 @@ void MiddleWorkload::execute() {
         latency_breakdown_.arrival_time_us = getCurrentTimeMicroseconds();
         DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
 
-        std::vector<AccumulatedChain> all_chains = collectAccumulatedChains();
-        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << all_chains.size() << " chains" << std::endl;
+        // ✅ Optimized: No vector allocation, direct pointer + count
+        AccumulatedChain* all_chains = nullptr;
+        uint32_t num_chains = collectAccumulatedChains(all_chains);
+        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << num_chains << " chains" << std::endl;
         latency_breakdown_.collection_end_us = getCurrentTimeMicroseconds();
-
-        // Guard against empty chains - avoid invalid memory access
-        // if (all_chains.empty()) {
-        //     DEBUG_LOG_CERR << "[MiddleWorkload] WARNING: No input chains collected, skipping execution" << std::endl;
-        //     task_sequence_++;
-        //     return;
-        // }
 
         executeSimulationPhases();
         latency_breakdown_.simulation_end_us = getCurrentTimeMicroseconds();
 
         uint32_t task_id = Utils::calculateTaskId(config_.name);
-        output_buffer_->resize(config_.communication.output_size);
+        // output_buffer_->resize(config_.communication.output_size);  // ✅ Removed: buffer already sized
 
         TaskHeader* header = output_buffer_->getHeader();
         header->current_task_id = task_id;
         header->payload_size = config_.communication.output_size;
         header->sequence_number = task_sequence_;
         header->timestamp = latency_breakdown_.arrival_time_us;
-        header->num_chains = all_chains.size();
+        header->num_chains = num_chains;
 
-        AccumulatedChain* chains = output_buffer_->getChains();
-        for (size_t i = 0; i < all_chains.size(); i++) {
-            chains[i] = all_chains[i];
-        }
+        // ✅ No need to copy chains again - already in buffer from collectAccumulatedChains()
         latency_breakdown_.buffer_init_end_us = getCurrentTimeMicroseconds();
 
         fillOutputPayload();
@@ -146,9 +137,15 @@ void MiddleWorkload::setLogger(std::shared_ptr<ILogger> logger) {
     logger_ = logger;
 }
 
-std::vector<AccumulatedChain> MiddleWorkload::collectAccumulatedChains() {
-    std::vector<AccumulatedChain> all_chains;
-    if (!communicator_) return all_chains;
+// ✅ Optimized: No vector allocation, direct pointer + count return
+uint32_t MiddleWorkload::collectAccumulatedChains(AccumulatedChain*& out_chains) {
+    if (!communicator_) {
+        out_chains = nullptr;
+        return 0;
+    }
+
+    uint32_t total_chains = 0;
+    AccumulatedChain* output_chains = output_buffer_->getChains();
 
     for (size_t i = 0; i < config_.communication.inputs.size(); i++) {
         const uint8_t* input_data = communicator_->getInputData(i);
@@ -158,15 +155,18 @@ std::vector<AccumulatedChain> MiddleWorkload::collectAccumulatedChains() {
         const AccumulatedChain* input_chains = reinterpret_cast<const AccumulatedChain*>(
             input_data + sizeof(TaskHeader));
 
+        // Copy chains directly into output buffer
         for (uint32_t j = 0; j < input_header->num_chains; j++) {
-            all_chains.push_back(input_chains[j]);
+            output_chains[total_chains++] = input_chains[j];
         }
     }
-    return all_chains;
+
+    out_chains = output_chains;
+    return total_chains;
 }
 
 void MiddleWorkload::executeSimulationPhases() {
-    HardwareSpec hw_spec = Utils::loadHardwareSpec(config_.arch);
+    HardwareSpec hw_spec = Utils::getOrLoadHardwareSpec(config_.arch);  // ✅ Cached version
     for (const auto& phase : config_.runtime.execution_phases) {
         uint64_t ticks = phase.getTicksForArch(config_.arch);
         if (ticks == 0) continue;

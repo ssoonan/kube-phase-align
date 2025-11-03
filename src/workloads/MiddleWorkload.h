@@ -67,7 +67,8 @@ public:
     void setLogger(std::shared_ptr<ILogger> logger);
 
 private:
-    std::vector<AccumulatedChain> collectAccumulatedChains();
+    // Collects accumulated chains into output buffer, returns count (optimized for performance)
+    uint32_t collectAccumulatedChains(AccumulatedChain*& out_chains);
     void executeSimulationPhases();
     uint64_t calculateArrivalTime();
     bool sendOutputData();

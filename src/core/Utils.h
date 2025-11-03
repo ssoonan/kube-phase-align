@@ -169,6 +169,17 @@ HardwareSpec loadHardwareSpec(const std::string& arch,
                               const std::string& hardware_yaml_path = "config/hardware.yaml");
 
 /**
+ * @brief Get or load hardware specification (cached)
+ *
+ * Returns cached HardwareSpec if available, otherwise loads from YAML once.
+ * Subsequent calls return cached value without file I/O.
+ *
+ * @param arch Architecture name ("aadp", "x86", "agx-orin", "rpi4")
+ * @return HardwareSpec structure (cached)
+ */
+HardwareSpec getOrLoadHardwareSpec(const std::string& arch);
+
+/**
  * @brief Delay for GPU simulation
  *
  * Simulates GPU workload by sleeping for calculated duration.

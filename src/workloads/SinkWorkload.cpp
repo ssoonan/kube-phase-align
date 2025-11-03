@@ -43,15 +43,17 @@ void SinkWorkload::execute() {
         uint64_t arrival_time_us = calculateArrivalTime();
         DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
 
-        std::vector<AccumulatedChain> all_chains = collectAccumulatedChains();
-        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << all_chains.size() << " chains" << std::endl;
+        // ✅ Optimized: No vector allocation, direct pointer + count
+        AccumulatedChain* all_chains = nullptr;
+        uint32_t num_chains = collectAccumulatedChains(all_chains);
+        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << num_chains << " chains" << std::endl;
 
         executeSimulationPhases();
 
         struct timespec completion_time;
         clock_gettime(CLOCK_MONOTONIC, &completion_time);
         logIndividualExecution(arrival_time_us, completion_time);
-        logE2ELatencies(all_chains, completion_time);
+        logE2ELatencies(num_chains, all_chains, completion_time);
 
         task_sequence_++;
     } else {
@@ -59,8 +61,10 @@ void SinkWorkload::execute() {
         latency_breakdown_.arrival_time_us = getCurrentTimeMicroseconds();
         DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
 
-        std::vector<AccumulatedChain> all_chains = collectAccumulatedChains();
-        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << all_chains.size() << " chains" << std::endl;
+        // ✅ Optimized: No vector allocation, direct pointer + count
+        AccumulatedChain* all_chains = nullptr;
+        uint32_t num_chains = collectAccumulatedChains(all_chains);
+        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << num_chains << " chains" << std::endl;
         latency_breakdown_.collection_end_us = getCurrentTimeMicroseconds();
 
         executeSimulationPhases();
@@ -71,7 +75,7 @@ void SinkWorkload::execute() {
         latency_breakdown_.completion_time_us = getCurrentTimeMicroseconds();
 
         logIndividualExecution(latency_breakdown_.arrival_time_us, completion_time);
-        logE2ELatencies(all_chains, completion_time);
+        logE2ELatencies(num_chains, all_chains, completion_time);
 
         printLatencyBreakdown();
 
@@ -92,9 +96,18 @@ void SinkWorkload::setLogger(std::shared_ptr<ILogger> logger) {
     logger_ = logger;
 }
 
-std::vector<AccumulatedChain> SinkWorkload::collectAccumulatedChains() {
-    std::vector<AccumulatedChain> all_chains;
-    if (!communicator_) return all_chains;
+// ✅ Optimized: No vector allocation, return count + pointer to stack-allocated buffer
+uint32_t SinkWorkload::collectAccumulatedChains(AccumulatedChain*& out_chains) {
+    if (!communicator_) {
+        out_chains = nullptr;
+        return 0;
+    }
+
+    // Note: Sink doesn't need to store chains like Middle does (no output buffer)
+    // We just collect them for E2E logging
+    // For simplicity, store in a temporary static buffer (bounded by max inputs)
+    static AccumulatedChain temp_chains[256];  // Max 256 chains
+    uint32_t total_chains = 0;
 
     for (size_t i = 0; i < config_.communication.inputs.size(); i++) {
         const uint8_t* input_data = communicator_->getInputData(i);
@@ -107,17 +120,20 @@ std::vector<AccumulatedChain> SinkWorkload::collectAccumulatedChains() {
         const AccumulatedChain* input_chains = reinterpret_cast<const AccumulatedChain*>(
             input_data + sizeof(TaskHeader));
 
-        for (uint32_t j = 0; j < input_header->num_chains; j++) {
-            all_chains.push_back(input_chains[j]);
+        for (uint32_t j = 0; j < input_header->num_chains && total_chains < 256; j++) {
+            temp_chains[total_chains] = input_chains[j];
             DEBUG_LOG_COUT << "[" << config_.name << "] Chain " << input_chains[j].chain_id
                       << " start=" << (input_chains[j].start_time / 1000.0) << "ms" << std::endl;
+            total_chains++;
         }
     }
-    return all_chains;
+
+    out_chains = temp_chains;
+    return total_chains;
 }
 
 void SinkWorkload::executeSimulationPhases() {
-    HardwareSpec hw_spec = Utils::loadHardwareSpec(config_.arch);
+    HardwareSpec hw_spec = Utils::getOrLoadHardwareSpec(config_.arch);  // ✅ Cached version
     for (const auto& phase : config_.runtime.execution_phases) {
         uint64_t ticks = phase.getTicksForArch(config_.arch);
         if (ticks == 0) continue;
@@ -160,27 +176,31 @@ void SinkWorkload::logIndividualExecution(uint64_t arrival_time_us, const struct
     }
 }
 
-void SinkWorkload::logE2ELatencies(const std::vector<AccumulatedChain>& chains, const struct timespec& completion_time) {
+// ✅ Optimized: Pointer-based iteration instead of vector
+void SinkWorkload::logE2ELatencies(uint32_t num_chains, const AccumulatedChain* chains, const struct timespec& completion_time) {
     uint64_t completion_us = Utils::timespecToMicroseconds(completion_time);
     DEBUG_LOG_COUT << "[" << config_.name << "] === E2E Latencies ===" << std::endl;
 
-    for (const auto& chain : chains) {
-        double e2e_latency_us = static_cast<double>(completion_us) - static_cast<double>(chain.start_time);
-        DEBUG_LOG_COUT << "[" << config_.name << "] E2E - Chain:" << chain.chain_id
-                  << ", Latency:" << e2e_latency_us << "us" << std::endl;
+    if (chains != nullptr) {
+        for (uint32_t i = 0; i < num_chains; i++) {
+            const AccumulatedChain& chain = chains[i];
+            double e2e_latency_us = static_cast<double>(completion_us) - static_cast<double>(chain.start_time);
+            DEBUG_LOG_COUT << "[" << config_.name << "] E2E - Chain:" << chain.chain_id
+                      << ", Latency:" << e2e_latency_us << "us" << std::endl;
 
-        // Log via async logger
-        if (logger_) {
-            E2EData data;
-            data.task_name = config_.name;
-            data.chain_id = chain.chain_id;
-            data.chain_type = "FULL";
-            data.producer_task_id = 1;  // Would be extracted from chain data in full implementation
-            data.planner_task_id = task_sequence_;
-            data.arrival_time_us = chain.start_time;
-            data.completion_time_us = completion_us;
-            data.e2e_latency_us = e2e_latency_us;
-            logger_->logE2E(data);
+            // Log via async logger
+            if (logger_) {
+                E2EData data;
+                data.task_name = config_.name;
+                data.chain_id = chain.chain_id;
+                data.chain_type = "FULL";
+                data.producer_task_id = 1;  // Would be extracted from chain data in full implementation
+                data.planner_task_id = task_sequence_;
+                data.arrival_time_us = chain.start_time;
+                data.completion_time_us = completion_us;
+                data.e2e_latency_us = e2e_latency_us;
+                logger_->logE2E(data);
+            }
         }
     }
     DEBUG_LOG_COUT << "[" << config_.name << "] =====================" << std::endl;

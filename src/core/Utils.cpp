@@ -8,9 +8,13 @@
 #include <iostream>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <yaml-cpp/yaml.h>
 
 namespace Utils {
+
+// Static cache for HardwareSpec to avoid repeated YAML parsing
+static std::map<std::string, HardwareSpec> g_hardware_spec_cache;
 
 // Assembly-based delay cycles (from original C implementation)
 static inline uint64_t standard_code(uint64_t acc) {
@@ -158,6 +162,22 @@ HardwareSpec loadHardwareSpec(const std::string& arch, const std::string& hardwa
         DEBUG_LOG_CERR << "[Utils] Failed to load hardware.yaml: " << e.what() << std::endl;
         DEBUG_LOG_CERR << "[Utils] Using default values for " << arch << std::endl;
     }
+
+    return spec;
+}
+
+HardwareSpec getOrLoadHardwareSpec(const std::string& arch) {
+    // Check if already cached
+    auto it = g_hardware_spec_cache.find(arch);
+    if (it != g_hardware_spec_cache.end()) {
+        return it->second;
+    }
+
+    // Not cached, load from file
+    HardwareSpec spec = loadHardwareSpec(arch);
+
+    // Cache for future calls
+    g_hardware_spec_cache[arch] = spec;
 
     return spec;
 }

@@ -177,7 +177,7 @@ void SourceWorkload::setLogger(std::shared_ptr<ILogger> logger) {
 
 void SourceWorkload::executeSimulationPhases() {
     // Get hardware spec from environment (arch is already loaded in config)
-    HardwareSpec hw_spec = Utils::loadHardwareSpec(config_.arch);
+    HardwareSpec hw_spec = Utils::getOrLoadHardwareSpec(config_.arch);  // ✅ Cached version
 
     for (const auto& phase : config_.runtime.execution_phases) {
         // Get ticks for current architecture
