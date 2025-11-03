@@ -24,16 +24,16 @@
  */
 
 void printUsage(const char* program_name) {
-    std::cerr << "Usage: " << program_name << " <config_path>\n\n";
-    std::cerr << "Example:\n";
-    std::cerr << "  " << program_name << " config/tasks/detection.yaml\n\n";
-    std::cerr << "Environment Variables:\n";
-    std::cerr << "  ARCH                     Architecture (aadp|x86|agx-orin|rpi4)\n";
-    std::cerr << "  LOGGER_IP                Logger server IP\n";
-    std::cerr << "  LOG_BASE_PATH            Log directory path\n";
-    std::cerr << "  OFFSET_FOR_PHASE_MS      Phase offset in milliseconds\n";
-    std::cerr << "  SCHED_TYPE               Scheduler type (fifo|deadline)\n";
-    std::cerr << "  ENABLE_ASYNC_LOGGING     Enable UDP logging (0|1)\n";
+    DEBUG_LOG_CERR << "Usage: " << program_name << " <config_path>\n\n";
+    DEBUG_LOG_CERR << "Example:\n";
+    DEBUG_LOG_CERR << "  " << program_name << " config/tasks/detection.yaml\n\n";
+    DEBUG_LOG_CERR << "Environment Variables:\n";
+    DEBUG_LOG_CERR << "  ARCH                     Architecture (aadp|x86|agx-orin|rpi4)\n";
+    DEBUG_LOG_CERR << "  LOGGER_IP                Logger server IP\n";
+    DEBUG_LOG_CERR << "  LOG_BASE_PATH            Log directory path\n";
+    DEBUG_LOG_CERR << "  OFFSET_FOR_PHASE_MS      Phase offset in milliseconds\n";
+    DEBUG_LOG_CERR << "  SCHED_TYPE               Scheduler type (fifo|deadline)\n";
+    DEBUG_LOG_CERR << "  ENABLE_ASYNC_LOGGING     Enable UDP logging (0|1)\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -47,19 +47,19 @@ int main(int argc, char* argv[]) {
 
     // Print banner
 #ifdef BUILD_TYPE_DEBUG
-    std::cout << "=== TaskRunner (DEBUG MODE) ===\n";
+    DEBUG_LOG_COUT << "=== TaskRunner (DEBUG MODE) ===\n";
 #else
-    std::cout << "=== TaskRunner (PRODUCTION MODE) ===\n";
+    DEBUG_LOG_COUT << "=== TaskRunner (PRODUCTION MODE) ===\n";
 #endif
-    std::cout << "Config: " << config_path << "\n";
-    std::cout << "Architecture: " << Utils::getEnvironmentVariable("ARCH", "aadp") << "\n";
-    std::cout << "Log Path: " << Utils::getEnvironmentVariable("LOG_BASE_PATH", "logs/") << "\n";
-    std::cout << "\n";
+    DEBUG_LOG_COUT << "Config: " << config_path << "\n";
+    DEBUG_LOG_COUT << "Architecture: " << Utils::getEnvironmentVariable("ARCH", "aadp") << "\n";
+    DEBUG_LOG_COUT << "Log Path: " << Utils::getEnvironmentVariable("LOG_BASE_PATH", "logs/") << "\n";
+    DEBUG_LOG_COUT << "\n";
 
     // Check if running as root (required for SCHED_FIFO)
     if (geteuid() != 0) {
-        std::cerr << "[WARNING] Not running as root - SCHED_FIFO may not work\n";
-        std::cerr << "[WARNING] Run with: sudo " << argv[0] << " " << config_path << "\n\n";
+        DEBUG_LOG_CERR << "[WARNING] Not running as root - SCHED_FIFO may not work\n";
+        DEBUG_LOG_CERR << "[WARNING] Run with: sudo " << argv[0] << " " << config_path << "\n\n";
     }
 
     // Create and initialize TaskRunner

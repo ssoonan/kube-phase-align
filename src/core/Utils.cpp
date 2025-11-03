@@ -1,5 +1,6 @@
 #include "core/Utils.h"
 #include "core/TaskConfig.h"
+#include "core/DebugLog.h"
 #include <cstdint>
 #include <ctime>
 #include <cstdlib>
@@ -135,7 +136,7 @@ HardwareSpec loadHardwareSpec(const std::string& arch, const std::string& hardwa
         YAML::Node config = YAML::LoadFile(hardware_yaml_path);
 
         if (!config["architectures"] || !config["architectures"][arch]) {
-            std::cerr << "[Utils] Architecture '" << arch << "' not found in hardware.yaml, using defaults" << std::endl;
+            DEBUG_LOG_CERR << "[Utils] Architecture '" << arch << "' not found in hardware.yaml, using defaults" << std::endl;
             return spec;
         }
 
@@ -154,8 +155,8 @@ HardwareSpec loadHardwareSpec(const std::string& arch, const std::string& hardwa
         }
 
     } catch (const YAML::Exception& e) {
-        std::cerr << "[Utils] Failed to load hardware.yaml: " << e.what() << std::endl;
-        std::cerr << "[Utils] Using default values for " << arch << std::endl;
+        DEBUG_LOG_CERR << "[Utils] Failed to load hardware.yaml: " << e.what() << std::endl;
+        DEBUG_LOG_CERR << "[Utils] Using default values for " << arch << std::endl;
     }
 
     return spec;

@@ -1,49 +1,86 @@
 #include "workloads/SinkWorkload.h"
 #include "schedulers/FIFOScheduler.h"
 #include "core/Utils.h"
+#include "core/DebugLog.h"
 #include <cstring>
 #include <iostream>
 #include <ctime>
+#include <cstdlib>
+#include <cstdio>
+#include <string>
 
 SinkWorkload::SinkWorkload()
     : task_sequence_(0), first_task_recorded_(false),
-      should_stop_(false), iteration_count_(0) {
+      should_stop_(false), iteration_count_(0),
+      enable_latency_debug_(false) {
     std::memset(&first_task_start_, 0, sizeof(first_task_start_));
+    std::memset(&latency_breakdown_, 0, sizeof(latency_breakdown_));
 }
 
 bool SinkWorkload::initialize(const TaskConfig& config) {
     config_ = config;
     if (!config_.isSink()) {
-        std::cerr << "[SinkWorkload] Task type must be SINK" << std::endl;
+        DEBUG_LOG_CERR << "[SinkWorkload] Task type must be SINK" << std::endl;
         return false;
     }
     if (config_.communication.inputs.empty()) {
-        std::cerr << "[SinkWorkload] SINK must have inputs" << std::endl;
+        DEBUG_LOG_CERR << "[SinkWorkload] SINK must have inputs" << std::endl;
         return false;
     }
-    std::cout << "[SinkWorkload] Initialized: " << config_.name << std::endl;
+
+    // Check for latency debugging flag
+    const char* debug_env = std::getenv("ENABLE_LATENCY_DEBUG");
+    enable_latency_debug_ = (debug_env != nullptr && std::string(debug_env) == "1");
+
+    DEBUG_LOG_COUT << "[SinkWorkload] Initialized: " << config_.name
+              << (enable_latency_debug_ ? " [LATENCY_DEBUG ENABLED]" : "") << std::endl;
     return true;
 }
 
 void SinkWorkload::execute() {
-    uint64_t arrival_time_us = calculateArrivalTime();
-    std::cout << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
+    if (!enable_latency_debug_) {
+        // Fast path without debugging
+        uint64_t arrival_time_us = calculateArrivalTime();
+        DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
 
-    std::vector<AccumulatedChain> all_chains = collectAccumulatedChains();
-    std::cout << "[" << config_.name << "] Collected " << all_chains.size() << " chains" << std::endl;
+        std::vector<AccumulatedChain> all_chains = collectAccumulatedChains();
+        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << all_chains.size() << " chains" << std::endl;
 
-    executeSimulationPhases();
+        executeSimulationPhases();
 
-    struct timespec completion_time;
-    clock_gettime(CLOCK_MONOTONIC, &completion_time);
-    logIndividualExecution(arrival_time_us, completion_time);
-    logE2ELatencies(all_chains, completion_time);
+        struct timespec completion_time;
+        clock_gettime(CLOCK_MONOTONIC, &completion_time);
+        logIndividualExecution(arrival_time_us, completion_time);
+        logE2ELatencies(all_chains, completion_time);
 
-    task_sequence_++;
+        task_sequence_++;
+    } else {
+        // Debug path with latency breakdown
+        latency_breakdown_.arrival_time_us = getCurrentTimeMicroseconds();
+        DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
+
+        std::vector<AccumulatedChain> all_chains = collectAccumulatedChains();
+        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << all_chains.size() << " chains" << std::endl;
+        latency_breakdown_.collection_end_us = getCurrentTimeMicroseconds();
+
+        executeSimulationPhases();
+        latency_breakdown_.simulation_end_us = getCurrentTimeMicroseconds();
+
+        struct timespec completion_time;
+        clock_gettime(CLOCK_MONOTONIC, &completion_time);
+        latency_breakdown_.completion_time_us = getCurrentTimeMicroseconds();
+
+        logIndividualExecution(latency_breakdown_.arrival_time_us, completion_time);
+        logE2ELatencies(all_chains, completion_time);
+
+        printLatencyBreakdown();
+
+        task_sequence_++;
+    }
 }
 
 void SinkWorkload::shutdown() {
-    std::cout << "[SinkWorkload] Shutdown: " << config_.name << std::endl;
+    DEBUG_LOG_COUT << "[SinkWorkload] Shutdown: " << config_.name << std::endl;
     if (communicator_) communicator_->shutdown();
 }
 
@@ -62,7 +99,7 @@ std::vector<AccumulatedChain> SinkWorkload::collectAccumulatedChains() {
     for (size_t i = 0; i < config_.communication.inputs.size(); i++) {
         const uint8_t* input_data = communicator_->getInputData(i);
         if (!input_data) {
-            std::cerr << "[SinkWorkload] No data from input " << i << std::endl;
+            DEBUG_LOG_CERR << "[SinkWorkload] No data from input " << i << std::endl;
             continue;
         }
 
@@ -72,7 +109,7 @@ std::vector<AccumulatedChain> SinkWorkload::collectAccumulatedChains() {
 
         for (uint32_t j = 0; j < input_header->num_chains; j++) {
             all_chains.push_back(input_chains[j]);
-            std::cout << "[" << config_.name << "] Chain " << input_chains[j].chain_id
+            DEBUG_LOG_COUT << "[" << config_.name << "] Chain " << input_chains[j].chain_id
                       << " start=" << (input_chains[j].start_time / 1000.0) << "ms" << std::endl;
         }
     }
@@ -108,7 +145,7 @@ uint64_t SinkWorkload::calculateArrivalTime() {
 void SinkWorkload::logIndividualExecution(uint64_t arrival_time_us, const struct timespec& completion_time) {
     uint64_t completion_us = Utils::timespecToMicroseconds(completion_time);
     double response_time_us = static_cast<double>(completion_us) - static_cast<double>(arrival_time_us);
-    std::cout << "[" << config_.name << "] Individual - ID:" << task_sequence_ << ", RT:" << response_time_us << "us" << std::endl;
+    DEBUG_LOG_COUT << "[" << config_.name << "] Individual - ID:" << task_sequence_ << ", RT:" << response_time_us << "us" << std::endl;
 
     // Log via async logger
     if (logger_) {
@@ -125,11 +162,11 @@ void SinkWorkload::logIndividualExecution(uint64_t arrival_time_us, const struct
 
 void SinkWorkload::logE2ELatencies(const std::vector<AccumulatedChain>& chains, const struct timespec& completion_time) {
     uint64_t completion_us = Utils::timespecToMicroseconds(completion_time);
-    std::cout << "[" << config_.name << "] === E2E Latencies ===" << std::endl;
+    DEBUG_LOG_COUT << "[" << config_.name << "] === E2E Latencies ===" << std::endl;
 
     for (const auto& chain : chains) {
         double e2e_latency_us = static_cast<double>(completion_us) - static_cast<double>(chain.start_time);
-        std::cout << "[" << config_.name << "] E2E - Chain:" << chain.chain_id
+        DEBUG_LOG_COUT << "[" << config_.name << "] E2E - Chain:" << chain.chain_id
                   << ", Latency:" << e2e_latency_us << "us" << std::endl;
 
         // Log via async logger
@@ -146,7 +183,48 @@ void SinkWorkload::logE2ELatencies(const std::vector<AccumulatedChain>& chains, 
             logger_->logE2E(data);
         }
     }
-    std::cout << "[" << config_.name << "] =====================" << std::endl;
+    DEBUG_LOG_COUT << "[" << config_.name << "] =====================" << std::endl;
+}
+
+uint64_t SinkWorkload::getCurrentTimeMicroseconds() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
+}
+
+void SinkWorkload::printLatencyBreakdown() {
+    latency_breakdown_.collection_time_us =
+        (double)(latency_breakdown_.collection_end_us - latency_breakdown_.arrival_time_us);
+    latency_breakdown_.simulation_time_us =
+        (double)(latency_breakdown_.simulation_end_us - latency_breakdown_.collection_end_us);
+    latency_breakdown_.logging_time_us =
+        (double)(latency_breakdown_.completion_time_us - latency_breakdown_.simulation_end_us);
+    latency_breakdown_.total_time_us =
+        (double)(latency_breakdown_.completion_time_us - latency_breakdown_.arrival_time_us);
+
+    DEBUG_LOG_COUT << "\n╔════════════════════════════════════════════════════════════╗\n"
+              << "║  LATENCY BREAKDOWN for " << config_.name << " (Task #" << task_sequence_ << ")\n"
+              << "╠════════════════════════════════════════════════════════════╣\n"
+              << "║  Phase                          Time (μs)      % of Total\n"
+              << "║────────────────────────────────────────────────────────────\n";
+
+    printf("║  1. Data Collection             %10.2f μs      %6.2f%%\n",
+           latency_breakdown_.collection_time_us,
+           (latency_breakdown_.collection_time_us / latency_breakdown_.total_time_us) * 100.0);
+
+    printf("║  2. Simulation Phases           %10.2f μs      %6.2f%%\n",
+           latency_breakdown_.simulation_time_us,
+           (latency_breakdown_.simulation_time_us / latency_breakdown_.total_time_us) * 100.0);
+
+    printf("║  3. Logging & Completion        %10.2f μs      %6.2f%%\n",
+           latency_breakdown_.logging_time_us,
+           (latency_breakdown_.logging_time_us / latency_breakdown_.total_time_us) * 100.0);
+
+    printf("║────────────────────────────────────────────────────────────\n");
+    printf("║  TOTAL                          %10.2f μs     100.00%%\n",
+           latency_breakdown_.total_time_us);
+
+    DEBUG_LOG_COUT << "╚════════════════════════════════════════════════════════════╝\n" << std::endl;
 }
 
 void SinkWorkload::run(uint64_t max_iterations) {
@@ -160,18 +238,18 @@ void SinkWorkload::run(uint64_t max_iterations) {
     sched_config.sched_type = config_.sched_type;
 
     if (!scheduler_->initialize(sched_config)) {
-        std::cerr << "[" << config_.name << "] Failed to initialize scheduler" << std::endl;
+        DEBUG_LOG_CERR << "[" << config_.name << "] Failed to initialize scheduler" << std::endl;
         return;
     }
 
-    std::cout << "[" << config_.name << "] Starting periodic execution loop..." << std::endl;
+    DEBUG_LOG_COUT << "[" << config_.name << "] Starting periodic execution loop..." << std::endl;
 
     iteration_count_ = 0;
     should_stop_ = false;
 
     while (!should_stop_) {
         if (!scheduler_->waitNextCycle()) {
-            std::cerr << "[" << config_.name << "] Scheduler wait failed" << std::endl;
+            DEBUG_LOG_CERR << "[" << config_.name << "] Scheduler wait failed" << std::endl;
             break;
         }
 
@@ -179,13 +257,13 @@ void SinkWorkload::run(uint64_t max_iterations) {
         iteration_count_++;
 
         if (max_iterations > 0 && iteration_count_ >= max_iterations) {
-            std::cout << "[" << config_.name << "] Reached max iterations (" 
+            DEBUG_LOG_COUT << "[" << config_.name << "] Reached max iterations (" 
                       << max_iterations << ")" << std::endl;
             break;
         }
     }
 
-    std::cout << "[" << config_.name << "] Stopped after " 
+    DEBUG_LOG_COUT << "[" << config_.name << "] Stopped after " 
               << iteration_count_ << " iterations" << std::endl;
 }
 

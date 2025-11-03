@@ -11,6 +11,28 @@
 #include <atomic>
 
 /**
+ * @brief Latency breakdown structure for debugging
+ *
+ * Tracks the time spent in each stage of task execution
+ */
+struct LatencyBreakdown {
+    uint64_t arrival_time_us;           // Task arrival time
+    uint64_t simulation_end_us;         // After simulation phases
+    uint64_t buffer_init_end_us;        // After buffer initialization
+    uint64_t payload_fill_end_us;       // After payload filling
+    uint64_t send_end_us;               // After send
+    uint64_t completion_time_us;        // After logging
+
+    // Calculations
+    double simulation_time_us;
+    double buffer_init_time_us;
+    double payload_fill_time_us;
+    double send_time_us;
+    double logging_time_us;
+    double total_time_us;
+};
+
+/**
  * @brief Source workload implementation for OUTPUT-only tasks
  *
  * Handles tasks that only generate output data (detection, sfm, lane, lidar-grabber).
@@ -33,6 +55,10 @@ private:
 
     // Output buffer
     std::unique_ptr<TaskDataBuffer> output_buffer_;
+
+    // Debugging: latency breakdown
+    bool enable_latency_debug_;
+    LatencyBreakdown latency_breakdown_;
 
 public:
     SourceWorkload();
@@ -109,4 +135,14 @@ private:
      * @brief Fill output buffer with simulation data
      */
     void fillOutputPayload();
+
+    /**
+     * @brief Get current time in microseconds
+     */
+    uint64_t getCurrentTimeMicroseconds();
+
+    /**
+     * @brief Print latency breakdown for current iteration
+     */
+    void printLatencyBreakdown();
 };

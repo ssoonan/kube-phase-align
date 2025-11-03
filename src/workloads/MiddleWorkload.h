@@ -10,6 +10,27 @@
 #include <vector>
 #include <atomic>
 
+/**
+ * @brief Latency breakdown structure for debugging
+ */
+struct LatencyBreakdownMiddle {
+    uint64_t arrival_time_us;
+    uint64_t collection_end_us;
+    uint64_t simulation_end_us;
+    uint64_t buffer_init_end_us;
+    uint64_t payload_fill_end_us;
+    uint64_t send_end_us;
+    uint64_t completion_time_us;
+
+    double collection_time_us;
+    double simulation_time_us;
+    double buffer_init_time_us;
+    double payload_fill_time_us;
+    double send_time_us;
+    double logging_time_us;
+    double total_time_us;
+};
+
 class MiddleWorkload : public IWorkload {
 private:
     TaskConfig config_;
@@ -22,6 +43,10 @@ private:
     std::atomic<bool> should_stop_;
     uint64_t iteration_count_;
     std::unique_ptr<TaskDataBuffer> output_buffer_;
+
+    // Debugging: latency breakdown
+    bool enable_latency_debug_;
+    LatencyBreakdownMiddle latency_breakdown_;
 
 public:
     MiddleWorkload();
@@ -49,4 +74,7 @@ private:
     void logIndividualExecution(uint64_t arrival_time_us, const struct timespec& completion_time);
     void logMiddleExecution(uint64_t arrival_time_us, const struct timespec& completion_time);
     void fillOutputPayload();
+
+    uint64_t getCurrentTimeMicroseconds();
+    void printLatencyBreakdown();
 };

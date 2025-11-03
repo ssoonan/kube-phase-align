@@ -12,21 +12,23 @@ endif()
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 
 # Compiler flags for DEBUG mode (debug logging enabled)
-set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g -DDEBUG -DBUILD_TYPE_DEBUG")
+set(CMAKE_CXX_FLAGS_DEBUG "-O2 -g -DDEBUG -DBUILD_TYPE_DEBUG -DENABLE_DEBUG_LOGGING")
 
 # Compiler flags for PRODUCTION mode (debug logging disabled)
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -march=native -mtune=native")
-set(CMAKE_CXX_FLAGS_PRODUCTION "-O3 -DNDEBUG -march=native -mtune=native")
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -march=native -mtune=native -DDISABLE_DEBUG_LOGGING")
+set(CMAKE_CXX_FLAGS_PRODUCTION "-O2 -DNDEBUG -march=native -mtune=native -DDISABLE_DEBUG_LOGGING")
 
 # Map build types
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_DEBUG}")
-    add_definitions(-DBUILD_TYPE_DEBUG)
+    add_definitions(-DBUILD_TYPE_DEBUG -DENABLE_DEBUG_LOGGING)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Production")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_PRODUCTION}")
+    add_definitions(-DDISABLE_DEBUG_LOGGING)
 else()
     # Default to Production
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_PRODUCTION}")
+    add_definitions(-DDISABLE_DEBUG_LOGGING)
 endif()
 
 # Find required packages

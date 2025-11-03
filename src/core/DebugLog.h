@@ -3,16 +3,21 @@
 #include <cstdio>
 #include <ctime>
 #include <sys/time.h>
+#include <iostream>
 
 /**
  * @file DebugLog.h
  * @brief Debug logging macros controlled by build type
  *
- * Usage:
+ * Usage (printf-style):
  *   DEBUG_LOG("Task %s started", task_name);
  *   INFO_LOG("Initialized with period %d ms", period);
  *   WARN_LOG("Deadline miss detected");
  *   ERROR_LOG("Failed to initialize: %s", error_msg);
+ *
+ * Usage (iostream-style):
+ *   DEBUG_LOG_COUT << "Task started" << std::endl;
+ *   DEBUG_LOG_CERR << "Error: " << error_msg << std::endl;
  *
  * Build types:
  *   - DEBUG:      All logs enabled (stderr/stdout)
@@ -35,7 +40,7 @@ inline double getCurrentTimeMs() {
 
 #ifdef BUILD_TYPE_DEBUG
 
-// Debug mode: All logs enabled with timestamp
+// ===== Printf-style macros (with timestamp) =====
 #define DEBUG_LOG(fmt, ...) \
     fprintf(stderr, "[%.3f][DEBUG] " fmt "\n", DebugLog::getCurrentTimeMs(), ##__VA_ARGS__)
 
@@ -48,12 +53,33 @@ inline double getCurrentTimeMs() {
 #define ERROR_LOG(fmt, ...) \
     fprintf(stderr, "[%.3f][ERROR] " fmt "\n", DebugLog::getCurrentTimeMs(), ##__VA_ARGS__)
 
+// ===== Iostream-style macros (for std::cout/std::cerr replacement) =====
+#define DEBUG_LOG_COUT std::cout
+#define DEBUG_LOG_CERR std::cerr
+
 #else
 
-// Production mode: All logs disabled (no-op)
+// ===== Production mode: All logs disabled (no-op) =====
+
+// Null stream that discards all output
+namespace DebugLog {
+    class NullStream {
+    public:
+        template<typename T>
+        NullStream& operator<<(const T&) { return *this; }
+        NullStream& operator<<(std::ostream& (*)(std::ostream&)) { return *this; }
+    };
+    static NullStream null_stream;
+}
+
+// Printf-style: compile away completely
 #define DEBUG_LOG(fmt, ...) ((void)0)
 #define INFO_LOG(fmt, ...) ((void)0)
 #define WARN_LOG(fmt, ...) ((void)0)
 #define ERROR_LOG(fmt, ...) ((void)0)
+
+// Iostream-style: use null stream (zero overhead at runtime)
+#define DEBUG_LOG_COUT DebugLog::null_stream
+#define DEBUG_LOG_CERR DebugLog::null_stream
 
 #endif // BUILD_TYPE_DEBUG

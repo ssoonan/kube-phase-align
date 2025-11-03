@@ -1,4 +1,5 @@
 #include "schedulers/FIFOScheduler.h"
+#include "core/DebugLog.h"
 #include <iostream>
 #include <cstring>
 #include <cerrno>
@@ -18,11 +19,11 @@ bool FIFOScheduler::initialize(const SchedulingConfig& config) {
 
     // Setup SCHED_FIFO scheduling policy
     if (!setupRealtimeScheduling()) {
-        std::cerr << "[FIFOScheduler] Failed to setup real-time scheduling" << std::endl;
+        DEBUG_LOG_CERR << "[FIFOScheduler] Failed to setup real-time scheduling" << std::endl;
         return false;
     }
 
-    std::cout << "[FIFOScheduler] Initialized: period=" << config_.period_ms
+    DEBUG_LOG_COUT << "[FIFOScheduler] Initialized: period=" << config_.period_ms
               << "ms, priority=" << config_.priority
               << ", offset=" << config_.offset_for_phase_ms << "ms" << std::endl;
 
@@ -44,14 +45,14 @@ bool FIFOScheduler::waitNextCycle(double offset_ms) {
         int ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME,
                                   &first_job_arrival_time_, nullptr);
         if (ret != 0) {
-            std::cerr << "[FIFOScheduler] clock_nanosleep failed: " << strerror(ret) << std::endl;
+            DEBUG_LOG_CERR << "[FIFOScheduler] clock_nanosleep failed: " << strerror(ret) << std::endl;
             return false;
         }
 
         initialized_ = true;
         current_cycle_ = 1;  // Next cycle will be 1 (not 0)
 
-        std::cout << "[FIFOScheduler] Aligned to hyper-period: T0="
+        DEBUG_LOG_COUT << "[FIFOScheduler] Aligned to hyper-period: T0="
                   << first_job_arrival_time_.tv_sec << "."
                   << first_job_arrival_time_.tv_nsec / 1000000 << "ms" << std::endl;
 
@@ -74,7 +75,7 @@ bool FIFOScheduler::waitNextCycle(double offset_ms) {
                           first_job_arrival_time_.tv_nsec;
         uint64_t new_cycle = (now_ns - base_ns) / period_ns_ + 1;
 
-        std::cerr << "[FIFOScheduler] Deadline miss: cycle " << current_cycle_
+        DEBUG_LOG_CERR << "[FIFOScheduler] Deadline miss: cycle " << current_cycle_
                   << " -> " << new_cycle << std::endl;
 
         current_cycle_ = new_cycle;
@@ -84,7 +85,7 @@ bool FIFOScheduler::waitNextCycle(double offset_ms) {
     // Sleep until target time (absolute)
     int ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target_time, nullptr);
     if (ret != 0) {
-        std::cerr << "[FIFOScheduler] clock_nanosleep failed: " << strerror(ret) << std::endl;
+        DEBUG_LOG_CERR << "[FIFOScheduler] clock_nanosleep failed: " << strerror(ret) << std::endl;
         return false;
     }
 
@@ -120,8 +121,8 @@ bool FIFOScheduler::setupRealtimeScheduling() {
     param.sched_priority = config_.priority;
 
     if (sched_setscheduler(0, SCHED_FIFO, &param) == -1) {
-        std::cerr << "[FIFOScheduler] sched_setscheduler failed: " << strerror(errno) << std::endl;
-        std::cerr << "[FIFOScheduler] Note: SCHED_FIFO requires root privileges" << std::endl;
+        DEBUG_LOG_CERR << "[FIFOScheduler] sched_setscheduler failed: " << strerror(errno) << std::endl;
+        DEBUG_LOG_CERR << "[FIFOScheduler] Note: SCHED_FIFO requires root privileges" << std::endl;
         return false;
     }
 

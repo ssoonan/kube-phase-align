@@ -1,6 +1,7 @@
 #include "TaskConfig.h"
 #include "Utils.h"
 #include "interfaces/IWorkload.h"  // For TaskType enum
+#include "core/DebugLog.h"
 #include <yaml-cpp/yaml.h>
 #include <iostream>
 #include <sched.h>
@@ -10,7 +11,7 @@ bool TaskConfig::loadFromFile(const std::string& config_path) {
         YAML::Node config = YAML::LoadFile(config_path);
 
         if (!config["task"]) {
-            std::cerr << "[TaskConfig] Missing 'task' section" << std::endl;
+            DEBUG_LOG_CERR << "[TaskConfig] Missing 'task' section" << std::endl;
             return false;
         }
 
@@ -72,7 +73,7 @@ bool TaskConfig::loadFromFile(const std::string& config_path) {
 
         return true;
     } catch (const std::exception& e) {
-        std::cerr << "[TaskConfig] Error: " << e.what() << std::endl;
+        DEBUG_LOG_CERR << "[TaskConfig] Error: " << e.what() << std::endl;
         return false;
     }
 }

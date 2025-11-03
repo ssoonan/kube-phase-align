@@ -152,6 +152,18 @@ private:
     int ensureSHMFileExists(const std::string& path, size_t size, int flags);
 
     /**
+     * @brief Ensure SHM file exists with retry mechanism (for Consumer)
+     *
+     * Consumer can create file if Producer hasn't started yet.
+     * Retries up to MAX_RETRIES with delay between attempts.
+     *
+     * @param path SHM file path
+     * @param size File size
+     * @return File descriptor, or -1 on error
+     */
+    int ensureSHMFileExistsWithRetry(const std::string& path, size_t size);
+
+    /**
      * @brief Create directory recursively
      * @param path Directory path
      * @return true if successful
