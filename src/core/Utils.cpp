@@ -31,7 +31,7 @@ void delay_cycles(uint64_t cycles) {
     std::string arch = getEnvironmentVariable("ARCH", "aadp");
     HardwareSpec hw_spec = loadHardwareSpec(arch);
 
-    uint64_t loops = cycles / hw_spec.avg_cycles_per_loop;
+    uint64_t loops = static_cast<uint64_t>(std::round(cycles / hw_spec.avg_cycles_per_loop));
     static volatile uint64_t sink;
     uint64_t acc = 1;
 
@@ -151,7 +151,7 @@ HardwareSpec loadHardwareSpec(const std::string& arch, const std::string& hardwa
         }
 
         if (arch_node["avg_cycles_per_loop"]) {
-            spec.avg_cycles_per_loop = arch_node["avg_cycles_per_loop"].as<int>();
+            spec.avg_cycles_per_loop = arch_node["avg_cycles_per_loop"].as<double>();
         }
 
     } catch (const YAML::Exception& e) {

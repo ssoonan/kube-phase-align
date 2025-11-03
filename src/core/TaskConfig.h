@@ -224,15 +224,15 @@ struct HardwareSpec {
     std::string arch_name;             // Architecture name
     uint64_t cpu_frequency_hz;         // CPU frequency in Hz
     uint64_t gpu_frequency_hz;         // GPU frequency in Hz (0 if no GPU)
-    int avg_cycles_per_loop;           // Average cycles per delay loop iteration
+    double avg_cycles_per_loop;        // Average cycles per delay loop iteration (supports fractional values like 16.16)
 
     HardwareSpec()
         : cpu_frequency_hz(2800000000), // Default: 2.8 GHz
           gpu_frequency_hz(0),
-          avg_cycles_per_loop(16) {}
+          avg_cycles_per_loop(16.0) {}
 
     HardwareSpec(const std::string& name, uint64_t cpu_freq,
-                 uint64_t gpu_freq, int cycles_per_loop)
+                 uint64_t gpu_freq, double cycles_per_loop)
         : arch_name(name), cpu_frequency_hz(cpu_freq),
           gpu_frequency_hz(gpu_freq), avg_cycles_per_loop(cycles_per_loop) {}
 };

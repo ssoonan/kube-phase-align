@@ -1,8 +1,8 @@
 task:
-  name: "canbus"
+  name: "canbus-polling"
   type: "SOURCE"
   period_ms: 10
-  chainId: [0]  # CANbus - system-wide data
+  chainId: [2]  # CANbus - system-wide data
 
 communication:
   method: "SHM"

@@ -2,7 +2,7 @@ task:
   name: "ekf"
   type: "MIDDLE"
   period_ms: 15
-  chainId: [1]
+  chainId: [1, 2]
 
 communication:
   method: "SHM"
@@ -10,7 +10,7 @@ communication:
     - source_task: "localization"
       size: 3072  # 3KB
   outputs:
-    size: 6144  # 6KB (Vehicle_status, x_car, y_car, yaw_car, vel_car, yaw_rate)
+    size: 5120  # 5KB (Vehicle_status, x_car, y_car, yaw_car, vel_car, yaw_rate)
 
 runtime:
   execution_phases:

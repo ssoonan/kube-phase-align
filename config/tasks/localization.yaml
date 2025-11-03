@@ -2,13 +2,15 @@ task:
   name: "localization"
   type: "MIDDLE"
   period_ms: 400  # CLAUDE.md에서 정의된 period
-  chainId: [1]
+  chainId: [1, 2]
 
 communication:
   method: "SHM"
   inputs:
     - source_task: "lidar-grabber"
       size: 2048000  # 2MB
+    - source_task: "canbus-polling"
+      size: 1024  # 1KB
   outputs:
     size: 3072  # 3KB (x_car, y_car, yaw_car)
 

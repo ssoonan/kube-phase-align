@@ -1,20 +1,22 @@
 task:
   name: "planner"
-  type: "SINK"
+  type: "MIDDLE"
   period_ms: 15
-  chainId: [1, 3, 4, 5]  # Multiple chains converge
+  chainId: [1, 2, 3, 4, 5]  # Multiple chains converge
 
 communication:
   method: "SHM"
   inputs:
     - source_task: "ekf"
-      size: 6144  # Chain 1
+      size: 5120  # Chain 1
     - source_task: "sfm"
       size: 24576  # Chain 3
     - source_task: "lane"
       size: 256  # Chain 4
     - source_task: "detection"
       size: 768000  # Chain 5
+  outputs:
+    size: 2048  # 2KB (speed_objective, steer_objective)
 
 runtime:
   execution_phases:

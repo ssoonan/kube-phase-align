@@ -48,6 +48,8 @@ DURATION=0
 # Task list with their configs and phase offsets (ms)
 declare -A TASK_CONFIGS=(
     ["lidar-grabber"]="lidar-grabber.yaml:0.0"
+    ["canbus-polling"]="canbus-polling.yaml:0.0"
+    ["dasm"]="dasm.yaml:0.0"
     ["localization"]="localization.yaml:0.0"
     ["ekf"]="ekf.yaml:0.0"
     ["sfm"]="sfm.yaml:0.0"
