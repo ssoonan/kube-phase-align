@@ -4,9 +4,30 @@ project(TaskRunner VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Compiler flags for real-time performance
+# Build type configuration
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Production" CACHE STRING "Build type (Debug or Production)" FORCE)
+endif()
+
+message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
+
+# Compiler flags for DEBUG mode (debug logging enabled)
+set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g -DDEBUG -DBUILD_TYPE_DEBUG")
+
+# Compiler flags for PRODUCTION mode (debug logging disabled)
 set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -march=native -mtune=native")
-set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g -DDEBUG")
+set(CMAKE_CXX_FLAGS_PRODUCTION "-O3 -DNDEBUG -march=native -mtune=native")
+
+# Map build types
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_DEBUG}")
+    add_definitions(-DBUILD_TYPE_DEBUG)
+elseif(CMAKE_BUILD_TYPE STREQUAL "Production")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_PRODUCTION}")
+else()
+    # Default to Production
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_PRODUCTION}")
+endif()
 
 # Find required packages
 find_package(PkgConfig REQUIRED)
@@ -56,8 +77,8 @@ include_directories(
 set(CORE_SOURCES
     src/core/Utils.cpp
     src/core/TaskConfig.cpp
-    # src/core/TaskRunner.cpp  # TODO: implement
-    # src/core/TaskFactory.cpp  # TODO: implement
+    src/core/TaskRunner.cpp
+    src/core/TaskFactory.cpp
     # src/core/TaskHeader.cpp  # Header-only, no cpp needed
 )
 
@@ -77,10 +98,10 @@ set(COMMUNICATOR_SOURCES
 )
 
 set(LOGGER_SOURCES
-    # src/loggers/AsyncLogger.cpp  # TODO: implement
+    src/loggers/AsyncLogger.cpp
 )
 
-# Create main executable
+# Create main executable (legacy test)
 add_executable(task-runner
     src/main.cpp
     ${CORE_SOURCES}
@@ -88,6 +109,21 @@ add_executable(task-runner
     ${WORKLOAD_SOURCES}
     ${COMMUNICATOR_SOURCES}
     ${LOGGER_SOURCES}
+)
+
+# Create production task-runner executable
+add_executable(task-runner-main
+    src/task_runner_main.cpp
+    ${CORE_SOURCES}
+    ${SCHEDULER_SOURCES}
+    ${WORKLOAD_SOURCES}
+    ${COMMUNICATOR_SOURCES}
+    ${LOGGER_SOURCES}
+)
+
+# Create logger server executable
+add_executable(logger-server
+    src/logger_server.cpp
 )
 
 # Create simple chain test
@@ -107,6 +143,20 @@ target_link_libraries(task-runner
     spdlog::spdlog
     Threads::Threads
     rt  # for real-time functions
+)
+
+target_link_libraries(task-runner-main
+    PRIVATE
+    nlohmann_json::nlohmann_json
+    yaml-cpp
+    spdlog::spdlog
+    Threads::Threads
+    rt
+)
+
+target_link_libraries(logger-server
+    PRIVATE
+    Threads::Threads
 )
 
 target_link_libraries(test-simple-chain
@@ -200,7 +250,7 @@ target_link_libraries(test-chain1-periodic
 # endif()
 
 # Install targets
-install(TARGETS task-runner
+install(TARGETS task-runner task-runner-main logger-server
     RUNTIME DESTINATION bin
 )
 
