@@ -159,9 +159,16 @@ void SourceWorkload::logIndividualExecution(uint64_t arrival_time_us,
               << "ID:" << task_sequence_ << ", "
               << "RT:" << response_time_us << "us" << std::endl;
 
-    // TODO: Use async logger if available
+    // Log via async logger
     if (logger_) {
-        // logger_->logIndividual(...);
+        TaskData data;
+        data.task_name = config_.name;
+        data.chain_id = config_.chain_ids[0];
+        data.task_id = task_sequence_;
+        data.arrival_time_us = arrival_time_us;
+        data.completion_time_us = completion_time_us;
+        data.response_time_us = response_time_us;
+        logger_->logIndividual(data);
     }
 }
 

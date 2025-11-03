@@ -109,6 +109,18 @@ void SinkWorkload::logIndividualExecution(uint64_t arrival_time_us, const struct
     uint64_t completion_us = Utils::timespecToMicroseconds(completion_time);
     double response_time_us = static_cast<double>(completion_us) - static_cast<double>(arrival_time_us);
     std::cout << "[" << config_.name << "] Individual - ID:" << task_sequence_ << ", RT:" << response_time_us << "us" << std::endl;
+
+    // Log via async logger
+    if (logger_) {
+        TaskData data;
+        data.task_name = config_.name;
+        data.chain_id = 0;
+        data.task_id = task_sequence_;
+        data.arrival_time_us = arrival_time_us;
+        data.completion_time_us = completion_us;
+        data.response_time_us = response_time_us;
+        logger_->logIndividual(data);
+    }
 }
 
 void SinkWorkload::logE2ELatencies(const std::vector<AccumulatedChain>& chains, const struct timespec& completion_time) {
@@ -119,6 +131,20 @@ void SinkWorkload::logE2ELatencies(const std::vector<AccumulatedChain>& chains, 
         double e2e_latency_us = static_cast<double>(completion_us) - static_cast<double>(chain.start_time);
         std::cout << "[" << config_.name << "] E2E - Chain:" << chain.chain_id
                   << ", Latency:" << e2e_latency_us << "us" << std::endl;
+
+        // Log via async logger
+        if (logger_) {
+            E2EData data;
+            data.task_name = config_.name;
+            data.chain_id = chain.chain_id;
+            data.chain_type = "FULL";
+            data.producer_task_id = 1;  // Would be extracted from chain data in full implementation
+            data.planner_task_id = task_sequence_;
+            data.arrival_time_us = chain.start_time;
+            data.completion_time_us = completion_us;
+            data.e2e_latency_us = e2e_latency_us;
+            logger_->logE2E(data);
+        }
     }
     std::cout << "[" << config_.name << "] =====================" << std::endl;
 }

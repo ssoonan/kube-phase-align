@@ -131,12 +131,35 @@ void MiddleWorkload::logIndividualExecution(uint64_t arrival_time_us, const stru
     uint64_t completion_us = Utils::timespecToMicroseconds(completion_time);
     double response_time_us = static_cast<double>(completion_us) - static_cast<double>(arrival_time_us);
     std::cout << "[" << config_.name << "] Individual - ID:" << task_sequence_ << ", RT:" << response_time_us << "us" << std::endl;
+
+    // Log via async logger
+    if (logger_) {
+        TaskData data;
+        data.task_name = config_.name;
+        data.chain_id = 0;
+        data.task_id = task_sequence_;
+        data.arrival_time_us = arrival_time_us;
+        data.completion_time_us = completion_us;
+        data.response_time_us = response_time_us;
+        logger_->logIndividual(data);
+    }
 }
 
 void MiddleWorkload::logMiddleExecution(uint64_t arrival_time_us, const struct timespec& completion_time) {
     uint64_t completion_us = Utils::timespecToMicroseconds(completion_time);
     double partial_rt = static_cast<double>(completion_us) - static_cast<double>(arrival_time_us);
     std::cout << "[" << config_.name << "] Middle - Partial RT:" << partial_rt << "us" << std::endl;
+
+    // Log via async logger (middle task partial response time)
+    if (logger_) {
+        MiddleTaskData data;
+        data.task_name = config_.name;
+        data.chain_id = 0;
+        data.prev_task_id = 0;  // Would be extracted from collected chains in full implementation
+        data.prev_arrival_time_us = arrival_time_us;
+        data.partial_response_time_us = partial_rt;
+        logger_->logMiddle(data);
+    }
 }
 
 void MiddleWorkload::fillOutputPayload() {
