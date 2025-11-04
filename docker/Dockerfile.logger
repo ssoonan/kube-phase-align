@@ -1,7 +1,7 @@
-# Multi-stage Docker build for RTACC Logger Server
+# Multi-stage Docker build for rtacc Logger Server
 # Logger server image - receives UDP logs and writes CSV files
 #
-# Usage: docker run -p 9999:9999/udp -v ./logs:/app/logs ghcr.io/snu-rtos/RTACC:logger
+# Usage: docker run -p 9999:9999/udp -v ./logs:/app/logs ghcr.io/snu-rtos/rtacc:logger
 
 # Build stage
 FROM ubuntu:22.04 AS builder

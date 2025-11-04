@@ -1,7 +1,7 @@
-# Multi-stage Docker build for RTACC (Realtime Task Chain Container)
+# Multi-stage Docker build for rtacc (Realtime Task Chain Container)
 # Task runner image - runs main binary with config files
 #
-# Usage: docker run -v ./config:/app/config ghcr.io/snu-rtos/RTACC:latest /app/config/tasks/detection.yaml
+# Usage: docker run -v ./config:/app/config ghcr.io/snu-rtos/rtacc:latest /app/config/tasks/detection.yaml
 
 # Build stage
 FROM ubuntu:22.04 AS builder

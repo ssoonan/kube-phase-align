@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: canbus-polling
+  namespace: rtacc
+  labels:
+    app: canbus-polling
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: canbus-polling
+  template:
+    metadata:
+      labels:
+        app: canbus-polling
+    spec:
+      containers:
+      - name: canbus-polling
+        image: ghcr.io/snu-rtos/rtacc:latest
+        imagePullPolicy: IfNotPresent
+        command: ["/app/main", "/app/config/tasks/canbus-polling.yaml"]
+        envFrom:
+        - configMapRef:
+            name: global-env
+        securityContext:
+          privileged: true
+          capabilities:
+            add:
+              - SYS_NICE
+              - SYS_ADMIN
+              - SYS_RESOURCE
+          runAsUser: 0
+        volumeMounts:
+        - name: shm
+          mountPath: /dev/shm/waters2019
+        - name: config
+          mountPath: /app/config
+          readOnly: true
+      volumes:
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 10Mi
+      - name: config
+        persistentVolumeClaim:
+          claimName: rtacc-config-pvc
