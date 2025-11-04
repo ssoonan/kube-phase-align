@@ -2,6 +2,9 @@
 
 #include <memory>
 #include <string>
+#include <functional>
+#include <map>
+#include <mutex>
 #include "interfaces/IScheduler.h"
 #include "interfaces/IWorkload.h"
 #include "interfaces/ICommunicator.h"
@@ -35,14 +38,14 @@ public:
      * @param config Communication configuration
      * @return Unique pointer to communicator instance
      */
-    static std::unique_ptr<ICommunicator> createCommunicator(const CommunicationConfig& config);
+    static std::shared_ptr<ICommunicator> createCommunicator(const CommunicationConfig& config);
 
     /**
      * @brief Create logger instance based on configuration
      * @param config Logging configuration
      * @return Unique pointer to logger instance
      */
-    static std::unique_ptr<ILogger> createLogger(const LoggingConfig& config);
+    static std::shared_ptr<ILogger> createLogger(const LoggingConfig& config);
 
     /**
      * @brief Register custom scheduler implementation
@@ -65,7 +68,7 @@ public:
      * @param protocol_name Protocol name for factory lookup
      * @param creator Function to create communicator instance
      */
-    using CommunicatorCreator = std::function<std::unique_ptr<ICommunicator>(const CommunicationConfig&)>;
+    using CommunicatorCreator = std::function<std::shared_ptr<ICommunicator>(const CommunicationConfig&)>;
     static void registerCommunicator(const std::string& protocol_name, CommunicatorCreator creator);
 
     /**
@@ -73,7 +76,7 @@ public:
      * @param logger_type Logger type for factory lookup
      * @param creator Function to create logger instance
      */
-    using LoggerCreator = std::function<std::unique_ptr<ILogger>(const LoggingConfig&)>;
+    using LoggerCreator = std::function<std::shared_ptr<ILogger>(const LoggingConfig&)>;
     static void registerLogger(const std::string& logger_type, LoggerCreator creator);
 
 private:

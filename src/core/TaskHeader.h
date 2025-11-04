@@ -8,7 +8,7 @@
  * @brief Fixed-size header for task communication (36 bytes)
  *
  * This header is included within the payload size.
- * Layout: [TaskHeader][AccumulatedChain array][Actual Data]
+ * Layout: [TaskHeader][AccumulatedChain warray][Actual Data]
  */
 struct TaskHeader {
     uint32_t current_task_id;     // Current task identifier
@@ -279,4 +279,10 @@ public:
      * @brief Clear buffer
      */
     void clear() { buffer_.clear(); }
+
+    /**
+     * @brief Resize buffer
+     * @param new_size New size in bytes
+     */
+    void resize(size_t new_size) { buffer_.resize(new_size, 0); }
 };

@@ -1,4 +1,7 @@
-# Multi-stage Docker build for task-runner
+# Multi-stage Docker build for rtacc Logger Server
+# Logger server image - receives UDP logs and writes CSV files
+#
+# Usage: docker run -p 9999:9999/udp -v ./logs:/app/logs ghcr.io/snu-rtos/rtacc:logger
 
 # Build stage
 FROM ubuntu:22.04 AS builder
@@ -29,7 +32,7 @@ RUN mkdir build && cd build && \
     make -j$(nproc)
 
 # Runtime stage
-FROM ubuntu:22.04 AS runtime
+FROM ubuntu:22.04
 
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y \
@@ -40,28 +43,16 @@ RUN apt-get update && apt-get install -y \
 # Create app directory
 WORKDIR /app
 
-# Copy built application
-COPY --from=builder /build/build/task-runner /app/
+# Copy built logger-server binary
+COPY --from=builder /build/build/logger-server /app/
 
-# Copy configuration files
-COPY config/ /app/config/
+# Create log directory
+RUN mkdir -p /app/logs && \
+    chmod 777 /app/logs
 
-# Create logs directory
-RUN mkdir -p /app/logs
+# Expose UDP port
+EXPOSE 9999/udp
 
-# Set up real-time capabilities (requires privileged container)
-# These will be applied by the runtime environment
-
-# Set default environment variables
-ENV TASK_TYPE=""
-ENV CONFIG_PATH="/app/config/tasks"
-ENV GLOBAL_CONFIG_PATH="/app/config/global.json"
-ENV LOGGER_IP="logger"
-ENV OFFSET_FOR_PHASE_MS="0.0"
-
-# Expose any ports if needed (application-specific)
-# EXPOSE 5555
-
-# Default command
-ENTRYPOINT ["/app/task-runner"]
-CMD []
+# Entrypoint: logger-server with configurable --port and --log-path
+ENTRYPOINT ["/app/logger-server"]
+CMD ["--port", "9999", "--log-path", "/app/logs/"]

@@ -1,130 +1,79 @@
-#include "workloads/SourceWorkload.h"
-#include "communicators/SHMCommunicator.h"
-#include "core/TaskConfig.h"
+#include "core/TaskRunner.h"
+#include "core/DebugLog.h"
 #include "core/Utils.h"
 #include <iostream>
-#include <memory>
-#include <csignal>
-#include <atomic>
-#include <thread>
-#include <chrono>
+#include <cstdlib>
 
-// Global flag for graceful shutdown
-std::atomic<bool> g_running(true);
+/**
+ * @file task_runner_main.cpp
+ * @brief Main entry point for TaskRunner executable
+ *
+ * Usage:
+ *   task-runner <config_path>
+ *
+ * Environment variables:
+ *   - ARCH: Architecture name (default: aadp)
+ *   - LOGGER_IP: Logger server IP (default: 127.0.0.1)
+ *   - LOGGER_PORT: Logger server port (default: 9999)
+ *   - LOG_BASE_PATH: Log directory (default: logs/)
+ *   - OFFSET_FOR_PHASE_MS: Phase offset in ms (default: 0.0)
+ *   - HYPER_PERIOD_MS: Hyper period in ms (default: 6600)
+ *   - SCHED_TYPE: Scheduler type (default: fifo)
+ *   - ENABLE_ASYNC_LOGGING: Enable UDP logging (default: 1)
+ *   - SHARED_MEMORY_BASE_PATH: SHM base path (default: /dev/shm/rtacc)
+ */
 
-void signal_handler(int signal) {
-    if (signal == SIGINT || signal == SIGTERM) {
-        std::cout << "\n[Main] Received shutdown signal" << std::endl;
-        g_running = false;
-    }
-}
-
-// Helper function to manually load detection config (no YAML parser yet)
-TaskConfig loadDetectionConfig() {
-    TaskConfig config;
-
-    // Task info
-    config.name = "detection";
-    config.id = Utils::calculateTaskId("detection");
-    config.type_str = "SOURCE";
-    config.period_ms = 200;
-    config.chain_ids = {5};
-
-    // Communication
-    config.communication.method = "SHM";
-    config.communication.output_size = 768000;  // 750KB
-
-    // Runtime phases
-    ExecutionPhase phase1;
-    phase1.name = "preprocessing";
-    phase1.type = "CPU";
-    phase1.ticks.push_back(ArchTicks("x86", 6354526));
-
-    ExecutionPhase phase2;
-    phase2.name = "gpu_inference";
-    phase2.type = "GPU";
-    phase2.ticks.push_back(ArchTicks("x86", 174000000));
-
-    ExecutionPhase phase3;
-    phase3.name = "postprocessing";
-    phase3.type = "CPU";
-    phase3.ticks.push_back(ArchTicks("aadp", 1816000));
-    phase3.ticks.push_back(ArchTicks("x86", 1816000));
-
-    config.runtime.execution_phases.push_back(phase1);
-    config.runtime.execution_phases.push_back(phase2);
-    config.runtime.execution_phases.push_back(phase3);
-
-    // Environment variables
-    config.arch = Utils::getEnvironmentVariable("ARCH", "aadp");
-    config.logger_ip = Utils::getEnvironmentVariable("LOGGER_IP", "127.0.0.1");
-    config.logger_port = Utils::getEnvironmentVariableAsInt("LOGGER_PORT", 9999);
-    config.sched_type = Utils::getEnvironmentVariable("SCHED_TYPE", "fifo");
-    config.hyper_period_ms = Utils::getEnvironmentVariableAsInt("HYPER_PERIOD_MS", 6600);
-    config.offset_for_phase_ms = Utils::getEnvironmentVariableAsDouble("OFFSET_FOR_PHASE_MS", 0.0);
-    config.shm_base_path = Utils::getEnvironmentVariable("SHARED_MEMORY_PATH", "/dev/shm/waters2019");
-
-    return config;
+void printUsage(const char* program_name) {
+    DEBUG_LOG_CERR << "Usage: " << program_name << " <config_path>\n\n";
+    DEBUG_LOG_CERR << "Example:\n";
+    DEBUG_LOG_CERR << "  " << program_name << " config/tasks/detection.yaml\n\n";
+    DEBUG_LOG_CERR << "Environment Variables:\n";
+    DEBUG_LOG_CERR << "  ARCH                     Architecture (aadp|x86|agx-orin|rpi4)\n";
+    DEBUG_LOG_CERR << "  LOGGER_IP                Logger server IP\n";
+    DEBUG_LOG_CERR << "  LOG_BASE_PATH            Log directory path\n";
+    DEBUG_LOG_CERR << "  OFFSET_FOR_PHASE_MS      Phase offset in milliseconds\n";
+    DEBUG_LOG_CERR << "  SCHED_TYPE               Scheduler type (fifo|deadline)\n";
+    DEBUG_LOG_CERR << "  ENABLE_ASYNC_LOGGING     Enable UDP logging (0|1)\n";
 }
 
 int main(int argc, char* argv[]) {
-    std::cout << "=== TaskRunner - Detection Task Test ===" << std::endl;
-
-    // Setup signal handlers
-    signal(SIGINT, signal_handler);
-    signal(SIGTERM, signal_handler);
-
-    // Load configuration
-    TaskConfig config = loadDetectionConfig();
-    std::cout << "[Main] Loaded config: " << config.name
-              << " (arch=" << config.arch << ", period=" << config.period_ms << "ms)" << std::endl;
-
-    // Create workload
-    auto workload = std::make_unique<SourceWorkload>();
-
-    // Create and configure communicator
-    auto communicator = std::make_shared<SHMCommunicator>();
-    communicator->setTaskName(config.name);
-
-    // Initialize communicator
-    if (!communicator->initialize(config.communication)) {
-        std::cerr << "[Main] Failed to initialize communicator" << std::endl;
+    // Parse command line arguments
+    if (argc < 2) {
+        printUsage(argv[0]);
         return 1;
     }
 
-    // Set communicator in workload
-    workload->setCommunicator(communicator);
+    std::string config_path = argv[1];
 
-    // Initialize workload
-    if (!workload->initialize(config)) {
-        std::cerr << "[Main] Failed to initialize workload" << std::endl;
+    // Print banner
+#ifdef BUILD_TYPE_DEBUG
+    DEBUG_LOG_COUT << "=== TaskRunner (DEBUG MODE) ===\n";
+#else
+    DEBUG_LOG_COUT << "=== TaskRunner (PRODUCTION MODE) ===\n";
+#endif
+    DEBUG_LOG_COUT << "Config: " << config_path << "\n";
+    DEBUG_LOG_COUT << "Architecture: " << Utils::getEnvironmentVariable("ARCH", "aadp") << "\n";
+    DEBUG_LOG_COUT << "Log Path: " << Utils::getEnvironmentVariable("LOG_BASE_PATH", "logs/") << "\n";
+    DEBUG_LOG_COUT << "\n";
+
+    // Check if running as root (required for SCHED_FIFO)
+    if (geteuid() != 0) {
+        DEBUG_LOG_CERR << "[WARNING] Not running as root - SCHED_FIFO may not work\n";
+        DEBUG_LOG_CERR << "[WARNING] Run with: sudo " << argv[0] << " " << config_path << "\n\n";
+    }
+
+    // Create and initialize TaskRunner
+    TaskRunner runner;
+    if (!runner.initialize(config_path)) {
+        ERROR_LOG("Failed to initialize TaskRunner");
         return 1;
     }
 
-    std::cout << "[Main] Starting execution loop (press Ctrl+C to stop)" << std::endl;
+    INFO_LOG("TaskRunner initialized, starting execution...");
 
-    // Simple periodic execution loop
-    int iteration = 0;
-    const int max_iterations = 5;  // Run 5 iterations for testing
+    // Run task
+    runner.run();
 
-    while (g_running && iteration < max_iterations) {
-        // Execute task
-        workload->execute();
-
-        // Sleep for period
-        std::this_thread::sleep_for(std::chrono::milliseconds(config.period_ms));
-
-        iteration++;
-    }
-
-    std::cout << "[Main] Shutting down..." << std::endl;
-
-    // Cleanup
-    workload->shutdown();
-    communicator->shutdown();
-
-    std::cout << "[Main] Completed " << iteration << " iterations" << std::endl;
-    std::cout << "=== Test Complete ===" << std::endl;
-
+    INFO_LOG("TaskRunner execution completed");
     return 0;
 }

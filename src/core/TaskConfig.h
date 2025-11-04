@@ -142,7 +142,7 @@ struct TaskConfig {
           arch("aadp"), logger_ip("127.0.0.1"), logger_port(9999),
           sched_type("fifo"), sched_runtime_ratio(0.8),
           hyper_period_ms(6600), offset_for_phase_ms(0.0),
-          shm_base_path("/dev/shm/waters2019") {}
+          shm_base_path("/dev/shm/rtacc") {}
 
     /**
      * @brief Load configuration from YAML file
@@ -205,7 +205,7 @@ struct TaskConfig {
 
     /**
      * @brief Get SHM path for this task
-     * @return Shared memory path (e.g., /dev/shm/waters2019/detection/data)
+     * @return Shared memory path (e.g., /dev/shm/rtacc/detection/data)
      */
     std::string getSHMPath() const;
 
@@ -224,15 +224,81 @@ struct HardwareSpec {
     std::string arch_name;             // Architecture name
     uint64_t cpu_frequency_hz;         // CPU frequency in Hz
     uint64_t gpu_frequency_hz;         // GPU frequency in Hz (0 if no GPU)
-    int avg_cycles_per_loop;           // Average cycles per delay loop iteration
+    double avg_cycles_per_loop;        // Average cycles per delay loop iteration (supports fractional values like 16.16)
 
     HardwareSpec()
         : cpu_frequency_hz(2800000000), // Default: 2.8 GHz
           gpu_frequency_hz(0),
-          avg_cycles_per_loop(16) {}
+          avg_cycles_per_loop(16.0) {}
 
     HardwareSpec(const std::string& name, uint64_t cpu_freq,
-                 uint64_t gpu_freq, int cycles_per_loop)
+                 uint64_t gpu_freq, double cycles_per_loop)
         : arch_name(name), cpu_frequency_hz(cpu_freq),
           gpu_frequency_hz(gpu_freq), avg_cycles_per_loop(cycles_per_loop) {}
+};
+
+/**
+ * @brief Logging configuration
+ */
+struct LoggingConfig {
+    std::string logger_ip;         // Logger server IP (env: LOGGER_IP, default: 127.0.0.1)
+    int logger_port;               // Logger server port (default: 9999)
+    std::string log_base_path;     // Log directory (env: LOG_BASE_PATH, default: logs/)
+    std::string task_name;         // Task name for logging
+    bool enable_async;             // Enable UDP async logging (default: true)
+
+    LoggingConfig()
+        : logger_ip("127.0.0.1"),
+          logger_port(9999),
+          log_base_path("logs/"),
+          enable_async(true) {}
+};
+
+/**
+ * @brief Individual task execution data
+ */
+struct TaskData {
+    std::string task_name;
+    int chain_id;
+    uint64_t task_id;
+    uint64_t arrival_time_us;
+    uint64_t completion_time_us;
+    double response_time_us;
+
+    TaskData()
+        : chain_id(0), task_id(0), arrival_time_us(0),
+          completion_time_us(0), response_time_us(0.0) {}
+};
+
+/**
+ * @brief Middle task partial response data
+ */
+struct MiddleTaskData {
+    std::string task_name;
+    int chain_id;
+    uint64_t prev_task_id;
+    uint64_t prev_arrival_time_us;
+    double partial_response_time_us;
+
+    MiddleTaskData()
+        : chain_id(0), prev_task_id(0), prev_arrival_time_us(0),
+          partial_response_time_us(0.0) {}
+};
+
+/**
+ * @brief End-to-end latency data
+ */
+struct E2EData {
+    std::string task_name;         // SINK task name (e.g., "planner")
+    int chain_id;
+    std::string chain_type;        // "FULL" or "PARTIAL"
+    uint64_t producer_task_id;     // Chain start task ID
+    uint64_t planner_task_id;      // SINK task ID
+    uint64_t arrival_time_us;      // Chain start arrival time
+    uint64_t completion_time_us;   // SINK completion time
+    double e2e_latency_us;
+
+    E2EData()
+        : chain_id(0), producer_task_id(0), planner_task_id(0),
+          arrival_time_us(0), completion_time_us(0), e2e_latency_us(0.0) {}
 };

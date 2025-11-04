@@ -1,12 +1,19 @@
 #include "workloads/SourceWorkload.h"
+#include "schedulers/FIFOScheduler.h"
 #include "core/Utils.h"
+#include "core/DebugLog.h"
 #include <cstring>
 #include <iostream>
 #include <ctime>
+#include <cstdlib>
+#include <cstdio>
+#include <string>
 
 SourceWorkload::SourceWorkload()
     : task_sequence_(0),
-      first_task_recorded_(false) {
+      first_task_recorded_(false),
+      should_stop_(false),
+      iteration_count_(0) {
     std::memset(&first_task_start_, 0, sizeof(first_task_start_));
 }
 
@@ -15,24 +22,24 @@ bool SourceWorkload::initialize(const TaskConfig& config) {
 
     // Validate SOURCE task configuration
     if (!config_.isSource()) {
-        std::cerr << "[SourceWorkload] Task type must be SOURCE" << std::endl;
+        DEBUG_LOG_CERR << "[SourceWorkload] Task type must be SOURCE" << std::endl;
         return false;
     }
 
     if (config_.communication.output_size == 0) {
-        std::cerr << "[SourceWorkload] Output size must be > 0" << std::endl;
+        DEBUG_LOG_CERR << "[SourceWorkload] Output size must be > 0" << std::endl;
         return false;
     }
 
     if (config_.chain_ids.empty()) {
-        std::cerr << "[SourceWorkload] Chain IDs must be specified" << std::endl;
+        DEBUG_LOG_CERR << "[SourceWorkload] Chain IDs must be specified" << std::endl;
         return false;
     }
 
     // Allocate output buffer
     output_buffer_ = std::make_unique<TaskDataBuffer>(config_.communication.output_size);
 
-    std::cout << "[SourceWorkload] Initialized: " << config_.name
+    DEBUG_LOG_COUT << "[SourceWorkload] Initialized: " << config_.name
               << " (period=" << config_.period_ms << "ms, "
               << "output=" << config_.communication.output_size << " bytes, "
               << "chain=" << config_.chain_ids[0] << ")" << std::endl;
@@ -44,7 +51,7 @@ void SourceWorkload::execute() {
     // 1. Calculate deterministic arrival time
     uint64_t arrival_time_us = calculateArrivalTime();
 
-    std::cout << "[" << config_.name << "] Task " << (task_sequence_ + 1)
+    DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1)
               << " started at " << (arrival_time_us / 1000.0) << " ms" << std::endl;
 
     // 2. Execute simulation phases
@@ -61,7 +68,7 @@ void SourceWorkload::execute() {
     );
 
     if (!success) {
-        std::cerr << "[SourceWorkload] Failed to initialize output buffer" << std::endl;
+        DEBUG_LOG_CERR << "[SourceWorkload] Failed to initialize output buffer" << std::endl;
         return;
     }
 
@@ -72,7 +79,7 @@ void SourceWorkload::execute() {
     if (communicator_) {
         bool sent = communicator_->send("", output_buffer_->data(), output_buffer_->size());
         if (!sent) {
-            std::cerr << "[SourceWorkload] Failed to send data" << std::endl;
+            DEBUG_LOG_CERR << "[SourceWorkload] Failed to send data" << std::endl;
         }
     }
 
@@ -86,7 +93,7 @@ void SourceWorkload::execute() {
 }
 
 void SourceWorkload::shutdown() {
-    std::cout << "[SourceWorkload] Shutting down: " << config_.name
+    DEBUG_LOG_COUT << "[SourceWorkload] Shutting down: " << config_.name
               << " (executed " << task_sequence_ << " iterations)" << std::endl;
 
     if (communicator_) {
@@ -108,7 +115,7 @@ void SourceWorkload::setLogger(std::shared_ptr<ILogger> logger) {
 
 void SourceWorkload::executeSimulationPhases() {
     // Get hardware spec from environment (arch is already loaded in config)
-    HardwareSpec hw_spec = Utils::loadHardwareSpec(config_.arch);
+    HardwareSpec hw_spec = Utils::getOrLoadHardwareSpec(config_.arch);  // ✅ Cached version
 
     for (const auto& phase : config_.runtime.execution_phases) {
         // Get ticks for current architecture
@@ -151,14 +158,21 @@ void SourceWorkload::logIndividualExecution(uint64_t arrival_time_us,
     uint64_t completion_time_us = Utils::timespecToMicroseconds(completion_time);
     double response_time_us = completion_time_us - arrival_time_us;
 
-    std::cout << "[" << config_.name << "] Individual - "
+    DEBUG_LOG_COUT << "[" << config_.name << "] Individual - "
               << "Chain:" << config_.chain_ids[0] << ", "
               << "ID:" << task_sequence_ << ", "
               << "RT:" << response_time_us << "us" << std::endl;
 
-    // TODO: Use async logger if available
+    // Log via async logger
     if (logger_) {
-        // logger_->logIndividual(...);
+        TaskData data;
+        data.task_name = config_.name;
+        data.chain_id = config_.chain_ids[0];
+        data.task_id = task_sequence_;
+        data.arrival_time_us = arrival_time_us;
+        data.completion_time_us = completion_time_us;
+        data.response_time_us = response_time_us;
+        logger_->logIndividual(data);
     }
 }
 
@@ -167,10 +181,56 @@ void SourceWorkload::fillOutputPayload() {
     void* payload = output_buffer_->getPayload();
     size_t payload_size = output_buffer_->getPayloadSize();
 
-    // Fill with pattern data (for testing/debugging)
-    // In real implementation, this would be actual sensor/processing data
-    uint8_t* data = static_cast<uint8_t*>(payload);
-    for (size_t i = 0; i < payload_size; i++) {
-        data[i] = static_cast<uint8_t>((i + task_sequence_) % 256);
+    // Fill with pattern data using optimized memset (matching C implementation)
+    // This is much faster than byte-by-byte loop for large buffers
+    std::memset(payload, 0xAA, payload_size);
+}
+
+void SourceWorkload::run(uint64_t max_iterations) {
+    // Create and initialize scheduler
+    scheduler_ = std::make_shared<FIFOScheduler>();
+
+    SchedulingConfig sched_config;
+    sched_config.period_ms = config_.period_ms;
+    sched_config.priority = 99;
+    sched_config.offset_for_phase_ms = config_.offset_for_phase_ms;
+    sched_config.hyper_period_ms = config_.hyper_period_ms;
+    sched_config.sched_type = config_.sched_type;
+
+    if (!scheduler_->initialize(sched_config)) {
+        DEBUG_LOG_CERR << "[" << config_.name << "] Failed to initialize scheduler" << std::endl;
+        return;
     }
+
+    DEBUG_LOG_COUT << "[" << config_.name << "] Starting periodic execution loop..." << std::endl;
+
+    iteration_count_ = 0;
+    should_stop_ = false;
+
+    while (!should_stop_) {
+        // Wait for next period
+        if (!scheduler_->waitNextCycle()) {
+            DEBUG_LOG_CERR << "[" << config_.name << "] Scheduler wait failed" << std::endl;
+            break;
+        }
+
+        // Execute one iteration
+        execute();
+
+        iteration_count_++;
+
+        // Check max iterations
+        if (max_iterations > 0 && iteration_count_ >= max_iterations) {
+            DEBUG_LOG_COUT << "[" << config_.name << "] Reached max iterations (" 
+                      << max_iterations << ")" << std::endl;
+            break;
+        }
+    }
+
+    DEBUG_LOG_COUT << "[" << config_.name << "] Stopped after " 
+              << iteration_count_ << " iterations" << std::endl;
+}
+
+void SourceWorkload::stop() {
+    should_stop_ = true;
 }

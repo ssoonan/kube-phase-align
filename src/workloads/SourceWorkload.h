@@ -3,10 +3,13 @@
 #include "interfaces/IWorkload.h"
 #include "interfaces/ICommunicator.h"
 #include "interfaces/ILogger.h"
+#include "interfaces/IScheduler.h"
 #include "core/TaskConfig.h"
 #include "core/TaskHeader.h"
 #include <memory>
 #include <vector>
+#include <atomic>
+
 
 /**
  * @brief Source workload implementation for OUTPUT-only tasks
@@ -20,11 +23,14 @@ private:
     TaskConfig config_;
     std::shared_ptr<ICommunicator> communicator_;
     std::shared_ptr<ILogger> logger_;
+    std::shared_ptr<IScheduler> scheduler_;
 
     // Runtime state
     uint64_t task_sequence_;
     struct timespec first_task_start_;
     bool first_task_recorded_;
+    std::atomic<bool> should_stop_;
+    uint64_t iteration_count_;
 
     // Output buffer
     std::unique_ptr<TaskDataBuffer> output_buffer_;
@@ -35,12 +41,23 @@ public:
 
     // IWorkload interface implementation
     bool initialize(const TaskConfig& config) override;
-    void execute() override;
+    void execute() override;  // Single execution (for testing)
     TaskType getType() const override { return TaskType::SOURCE; }
     std::string getName() const override { return config_.name; }
     std::vector<int> getChainIds() const override { return config_.chain_ids; }
     bool isReady() const override { return true; } // Source tasks are always ready
     void shutdown() override;
+
+    /**
+     * @brief Run periodic execution loop with scheduler
+     * @param max_iterations Maximum iterations (0 = infinite)
+     */
+    void run(uint64_t max_iterations = 0);
+
+    /**
+     * @brief Stop periodic execution
+     */
+    void stop();
 
     /**
      * @brief Set communicator instance
@@ -93,4 +110,9 @@ private:
      * @brief Fill output buffer with simulation data
      */
     void fillOutputPayload();
+
+    /**
+     * @brief Print latency breakdown for current iteration
+     */
+    void printLatencyBreakdown();
 };

@@ -1,4 +1,5 @@
 #include "communicators/SHMCommunicator.h"
+#include "core/DebugLog.h"
 #include "core/Utils.h"
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -20,7 +21,7 @@
 
 SHMCommunicator::SHMCommunicator()
     : task_name_(""),
-      shm_base_path_("/dev/shm/waters2019") {
+      shm_base_path_("/dev/shm/rtacc") {
 }
 
 SHMCommunicator::~SHMCommunicator() {
@@ -29,18 +30,18 @@ SHMCommunicator::~SHMCommunicator() {
 
 bool SHMCommunicator::initialize(const CommunicationConfig& config) {
     // Get SHM base path from environment variable
-    shm_base_path_ = Utils::getEnvironmentVariable("SHARED_MEMORY_PATH", "/dev/shm/waters2019");
+    shm_base_path_ = Utils::getEnvironmentVariable("SHARED_MEMORY_PATH", "/dev/shm/rtacc");
 
     // Create base directory
     if (!createDirectory(shm_base_path_)) {
-        std::cerr << "[SHM] Failed to create base directory: " << shm_base_path_ << std::endl;
+        DEBUG_LOG_CERR << "[SHM] Failed to create base directory: " << shm_base_path_ << std::endl;
         return false;
     }
 
     // Initialize producer (if output_size > 0)
     if (config.output_size > 0) {
         if (!initProducer(config.output_size)) {
-            std::cerr << "[SHM] Failed to initialize producer" << std::endl;
+            DEBUG_LOG_CERR << "[SHM] Failed to initialize producer" << std::endl;
             return false;
         }
     }
@@ -48,7 +49,7 @@ bool SHMCommunicator::initialize(const CommunicationConfig& config) {
     // Initialize consumer (if inputs exist)
     if (!config.inputs.empty()) {
         if (!initConsumer(config.inputs)) {
-            std::cerr << "[SHM] Failed to initialize consumer" << std::endl;
+            DEBUG_LOG_CERR << "[SHM] Failed to initialize consumer" << std::endl;
             return false;
         }
     }
@@ -58,12 +59,12 @@ bool SHMCommunicator::initialize(const CommunicationConfig& config) {
 
 bool SHMCommunicator::send(const std::string& /* target */, const void* data, size_t size) {
     if (!producer_ || !producer_->initialized) {
-        std::cerr << "[SHM] Producer not initialized" << std::endl;
+        DEBUG_LOG_CERR << "[SHM] Producer not initialized" << std::endl;
         return false;
     }
 
     if (size > producer_->shm_buf->buffer_size) {
-        std::cerr << "[SHM] Data size " << size << " exceeds buffer size "
+        DEBUG_LOG_CERR << "[SHM] Data size " << size << " exceeds buffer size "
                   << producer_->shm_buf->buffer_size << std::endl;
         return false;
     }
@@ -173,7 +174,7 @@ const uint8_t* SHMCommunicator::getInputData(int input_index) {
 
 bool SHMCommunicator::initProducer(size_t output_size) {
     if (task_name_.empty()) {
-        std::cerr << "[SHM] Task name not set" << std::endl;
+        DEBUG_LOG_CERR << "[SHM] Task name not set" << std::endl;
         return false;
     }
 
@@ -197,7 +198,7 @@ bool SHMCommunicator::initProducer(size_t output_size) {
                                   PROT_READ | PROT_WRITE, MAP_SHARED,
                                   producer_->fd, 0);
     if (producer_->mapped_addr == MAP_FAILED) {
-        std::cerr << "[SHM] Failed to mmap " << producer_->shm_path
+        DEBUG_LOG_CERR << "[SHM] Failed to mmap " << producer_->shm_path
                   << ": " << std::strerror(errno) << std::endl;
         close(producer_->fd);
         return false;
@@ -236,10 +237,11 @@ bool SHMCommunicator::initConsumer(const std::vector<CommEndpoint>& inputs) {
         size_t header_size = sizeof(std::atomic<int>) + sizeof(size_t);
         input.total_size = header_size + (endpoint.size * 2);
 
-        // Open SHM file (read-only)
-        input.fd = ensureSHMFileExists(input.shm_path, input.total_size, O_RDONLY);
+        // Open SHM file with retry mechanism
+        // Consumer can create file if Producer hasn't started yet (with O_CREAT)
+        input.fd = ensureSHMFileExistsWithRetry(input.shm_path, input.total_size);
         if (input.fd < 0) {
-            std::cerr << "[SHM] Failed to open " << input.shm_path << std::endl;
+            DEBUG_LOG_CERR << "[SHM] Failed to open/create " << input.shm_path << std::endl;
             input.fd = -1;
             continue;
         }
@@ -249,7 +251,7 @@ bool SHMCommunicator::initConsumer(const std::vector<CommEndpoint>& inputs) {
                                 PROT_READ, MAP_SHARED,
                                 input.fd, 0);
         if (input.mapped_addr == MAP_FAILED) {
-            std::cerr << "[SHM] Failed to mmap " << input.shm_path
+            DEBUG_LOG_CERR << "[SHM] Failed to mmap " << input.shm_path
                       << ": " << std::strerror(errno) << std::endl;
             close(input.fd);
             input.fd = -1;
@@ -284,7 +286,7 @@ int SHMCommunicator::ensureSHMFileExists(const std::string& path, size_t size, i
         if (fd >= 0) {
             // Created by me -> resize with ftruncate
             if (ftruncate(fd, size) < 0) {
-                std::cerr << "[SHM] Failed to resize " << path
+                DEBUG_LOG_CERR << "[SHM] Failed to resize " << path
                           << ": " << std::strerror(errno) << std::endl;
                 close(fd);
                 return -1;
@@ -300,11 +302,92 @@ int SHMCommunicator::ensureSHMFileExists(const std::string& path, size_t size, i
     }
 
     if (fd < 0) {
-        std::cerr << "[SHM] Failed to open " << path
+        DEBUG_LOG_CERR << "[SHM] Failed to open " << path
                   << ": " << std::strerror(errno) << std::endl;
     }
 
     return fd;
+}
+
+int SHMCommunicator::ensureSHMFileExistsWithRetry(const std::string& path, size_t size) {
+    /**
+     * @brief Consumer-specific file open with retry and creation capability
+     *
+     * Strategy:
+     * 1. Try to open existing file (O_RDONLY)
+     * 2. If not found, create it (O_RDWR | O_CREAT | O_EXCL)
+     * 3. If another process created it simultaneously, open it
+     * 4. Retry mechanism for eventual consistency
+     *
+     * This allows Consumer to start before Producer, providing sync without
+     * explicit synchronization primitives.
+     */
+
+    const int MAX_RETRIES = 50;              // 50 attempts
+    const int RETRY_DELAY_US = 10000;        // 10ms between retries
+
+    int fd = -1;
+
+    for (int attempt = 0; attempt < MAX_RETRIES; attempt++) {
+        // 1. Try to open existing file (read-write for potential creation)
+        fd = open(path.c_str(), O_RDWR, 0666);
+
+        if (fd >= 0) {
+            SHM_PRINT("Consumer opened existing file: %s (attempt %d)\n",
+                      path.c_str(), attempt);
+            return fd;
+        }
+
+        if (errno != ENOENT) {
+            // Some other error occurred (permission denied, etc)
+            DEBUG_LOG_CERR << "[SHM] Failed to open " << path
+                      << ": " << std::strerror(errno) << std::endl;
+            return -1;
+        }
+
+        // 2. File doesn't exist -> try to create it
+        fd = open(path.c_str(), O_RDWR | O_CREAT | O_EXCL, 0666);
+
+        if (fd >= 0) {
+            // I created it -> initialize with double buffering structure
+            if (ftruncate(fd, size) < 0) {
+                DEBUG_LOG_CERR << "[SHM] Failed to resize " << path
+                          << ": " << std::strerror(errno) << std::endl;
+                close(fd);
+                return -1;
+            }
+
+            // Initialize atomic index to 0
+            void* mapped = mmap(nullptr, size, PROT_READ | PROT_WRITE,
+                               MAP_SHARED, fd, 0);
+            if (mapped != MAP_FAILED) {
+                SHMBuffer* buf = static_cast<SHMBuffer*>(mapped);
+                buf->current_idx.store(0, std::memory_order_relaxed);
+                buf->buffer_size = size - (sizeof(std::atomic<int>) + sizeof(size_t));
+                munmap(mapped, size);
+            }
+
+            SHM_PRINT("Consumer created file: %s (%zu bytes, attempt %d)\n",
+                      path.c_str(), size, attempt);
+            return fd;
+        }
+
+        if (errno == EEXIST) {
+            // Another process created it -> retry open
+            SHM_PRINT("Another process created %s, retrying... (attempt %d)\n",
+                      path.c_str(), attempt);
+            usleep(RETRY_DELAY_US);
+            continue;
+        }
+
+        // Other errors (permission denied, etc)
+        DEBUG_LOG_CERR << "[SHM] Failed to create " << path
+                  << ": " << std::strerror(errno) << std::endl;
+        return -1;
+    }
+
+    DEBUG_LOG_CERR << "[SHM] Max retries exceeded for " << path << std::endl;
+    return -1;
 }
 
 bool SHMCommunicator::createDirectory(const std::string& path) {
@@ -316,7 +399,7 @@ bool SHMCommunicator::createDirectory(const std::string& path) {
     // Create directory
     if (mkdir(path.c_str(), 0755) < 0) {
         if (errno != EEXIST) {
-            std::cerr << "[SHM] Failed to create directory " << path
+            DEBUG_LOG_CERR << "[SHM] Failed to create directory " << path
                       << ": " << std::strerror(errno) << std::endl;
             return false;
         }

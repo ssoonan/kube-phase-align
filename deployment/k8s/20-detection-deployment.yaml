@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: detection
+  namespace: rtacc
+  labels:
+    app: detection
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: detection
+  template:
+    metadata:
+      labels:
+        app: detection
+    spec:
+      containers:
+      - name: detection
+        image: ghcr.io/snu-rtos/rtacc:latest
+        imagePullPolicy: Always
+        command: ["/app/main", "/app/config/tasks/detection.yaml"]
+        envFrom:
+        - configMapRef:
+            name: global-env
+        volumeMounts:
+        - name: shm
+          mountPath: /dev/shm/rtacc
+        - name: config
+          mountPath: /app/config
+          readOnly: true
+        securityContext:
+          privileged: true
+          capabilities:
+            add:
+              - SYS_NICE
+              - SYS_ADMIN
+              - SYS_RESOURCE
+          runAsUser: 0
+      volumes:
+      - name: shm
+        hostPath:
+          path: /dev/shm/rtacc
+          type: DirectoryOrCreate
+      - name: config
+        persistentVolumeClaim:
+          claimName: rtacc-config-pvc

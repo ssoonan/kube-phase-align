@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logger
+  namespace: rtacc
+  labels:
+    app: logger
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: logger
+  template:
+    metadata:
+      labels:
+        app: logger
+    spec:
+      containers:
+      - name: logger
+        image: ghcr.io/snu-rtos/rtacc:logger
+        imagePullPolicy: Always
+        command: ["/app/logger-server"]
+        args: ["--port", "9999", "--log-path", "/app/logs/", "--debug"]
+        envFrom:
+        - configMapRef:
+            name: global-env
+        ports:
+        - name: udp
+          containerPort: 9999
+          protocol: UDP
+        volumeMounts:
+        - name: logs
+          mountPath: /app/logs
+        securityContext:
+          privileged: true
+          capabilities:
+            add:
+              - SYS_NICE
+              - SYS_ADMIN
+              - SYS_RESOURCE
+          runAsUser: 0
+      volumes:
+      - name: logs
+        persistentVolumeClaim:
+          claimName: rtacc-logs-pvc

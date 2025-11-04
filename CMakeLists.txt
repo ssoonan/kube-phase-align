@@ -4,9 +4,32 @@ project(TaskRunner VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Compiler flags for real-time performance
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -march=native -mtune=native")
-set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g -DDEBUG")
+# Build type configuration
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Production" CACHE STRING "Build type (Debug or Production)" FORCE)
+endif()
+
+message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
+
+# Compiler flags for DEBUG mode (debug logging enabled)
+set(CMAKE_CXX_FLAGS_DEBUG "-O2 -g -DDEBUG -DBUILD_TYPE_DEBUG -DENABLE_DEBUG_LOGGING")
+
+# Compiler flags for PRODUCTION mode (debug logging disabled)
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -march=native -mtune=native -DDISABLE_DEBUG_LOGGING")
+set(CMAKE_CXX_FLAGS_PRODUCTION "-O2 -DNDEBUG -march=native -mtune=native -DDISABLE_DEBUG_LOGGING")
+
+# Map build types
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_DEBUG}")
+    add_definitions(-DBUILD_TYPE_DEBUG -DENABLE_DEBUG_LOGGING)
+elseif(CMAKE_BUILD_TYPE STREQUAL "Production")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_PRODUCTION}")
+    add_definitions(-DDISABLE_DEBUG_LOGGING)
+else()
+    # Default to Production
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_PRODUCTION}")
+    add_definitions(-DDISABLE_DEBUG_LOGGING)
+endif()
 
 # Find required packages
 find_package(PkgConfig REQUIRED)
@@ -55,20 +78,20 @@ include_directories(
 # Source files
 set(CORE_SOURCES
     src/core/Utils.cpp
-    # src/core/TaskConfig.cpp  # TODO: implement
-    # src/core/TaskRunner.cpp  # TODO: implement
-    # src/core/TaskFactory.cpp  # TODO: implement
+    src/core/TaskConfig.cpp
+    src/core/TaskRunner.cpp
+    src/core/TaskFactory.cpp
     # src/core/TaskHeader.cpp  # Header-only, no cpp needed
 )
 
 set(SCHEDULER_SOURCES
-    # src/schedulers/FIFOScheduler.cpp  # TODO: implement
+    src/schedulers/FIFOScheduler.cpp
 )
 
 set(WORKLOAD_SOURCES
     src/workloads/SourceWorkload.cpp
-    # src/workloads/MiddleWorkload.cpp  # TODO: implement
-    # src/workloads/SinkWorkload.cpp  # TODO: implement
+    src/workloads/MiddleWorkload.cpp
+    src/workloads/SinkWorkload.cpp
 )
 
 set(COMMUNICATOR_SOURCES
@@ -77,11 +100,11 @@ set(COMMUNICATOR_SOURCES
 )
 
 set(LOGGER_SOURCES
-    # src/loggers/AsyncLogger.cpp  # TODO: implement
+    src/loggers/AsyncLogger.cpp
 )
 
-# Create main executable
-add_executable(task-runner
+# Create production task-runner executable
+add_executable(main
     src/main.cpp
     ${CORE_SOURCES}
     ${SCHEDULER_SOURCES}
@@ -90,14 +113,24 @@ add_executable(task-runner
     ${LOGGER_SOURCES}
 )
 
+# Create logger server executable
+add_executable(logger-server
+    src/logger_server.cpp
+)
+
 # Link libraries
-target_link_libraries(task-runner
+target_link_libraries(main
     PRIVATE
     nlohmann_json::nlohmann_json
     yaml-cpp
     spdlog::spdlog
     Threads::Threads
-    rt  # for real-time functions
+    rt
+)
+
+target_link_libraries(logger-server
+    PRIVATE
+    Threads::Threads
 )
 
 # Enable testing
@@ -109,7 +142,7 @@ target_link_libraries(task-runner
 # endif()
 
 # Install targets
-install(TARGETS task-runner
+install(TARGETS main logger-server
     RUNTIME DESTINATION bin
 )
 

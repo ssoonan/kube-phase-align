@@ -1,35 +1,45 @@
 task:
   name: "localization"
-  id: 2
   type: "MIDDLE"
-  period: 33
-  ticks: 10000000
-  chainId: 1
-
-scheduling:
-  policy: "FIFO"
-  priority: 99
-  core: 22
+  period_ms: 400  # CLAUDE.md에서 정의된 period
+  chainId: [1, 2]
 
 communication:
+  method: "SHM"
   inputs:
-    - source: "lidar-grabber"
-      service: "lidar-grabber-service:5555"
-      payload_size: 24576
-      chainId: 1
+    - source_task: "lidar-grabber"
+      size: 2048000  # 2MB
+    - source_task: "canbus-polling"
+      size: 1024  # 1KB
   outputs:
-    - target: "ekf"
-      service: "ekf-service:5560"
-      payload_size: 32768
-      protocol: "UDP"
+    size: 3072  # 3KB (x_car, y_car, yaw_car)
 
 runtime:
   execution_phases:
-    - name: "localization_processing"
-      ticks: 10000000
+    - name: "preprocessing"
       type: "CPU"
-
-logging:
-  individual: true
-  middle: true             # MIDDLE task logs partial response time
-  e2e: false
+      ticks:
+        - arch: "aadp"
+          ticks: 16431488
+        - arch: "x86"
+          ticks: 16431488
+        - arch: "agx-orin"
+          ticks: 16431488
+    - name: "main_function"
+      type: "GPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 186000000
+        - arch: "x86"
+          ticks: 186000000
+        - arch: "agx-orin"
+          ticks: 186000000
+    - name: "postprocessing"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 12599994
+        - arch: "x86"
+          ticks: 12599994
+        - arch: "agx-orin"
+          ticks: 12599994

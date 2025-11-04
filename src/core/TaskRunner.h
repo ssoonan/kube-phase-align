@@ -20,12 +20,11 @@ private:
     // Core components
     std::unique_ptr<IScheduler> scheduler_;
     std::unique_ptr<IWorkload> workload_;
-    std::unique_ptr<ICommunicator> communicator_;
-    std::unique_ptr<ILogger> logger_;
+    std::shared_ptr<ICommunicator> communicator_;
+    std::shared_ptr<ILogger> logger_;
 
     // Configuration
     TaskConfig task_config_;
-    GlobalConfig global_config_;
 
     // Runtime state
     std::atomic<bool> running_;
@@ -41,25 +40,11 @@ public:
     ~TaskRunner();
 
     /**
-     * @brief Initialize TaskRunner with configuration
+     * @brief Initialize TaskRunner with configuration file
      * @param task_config_path Path to task-specific YAML configuration
-     * @param global_config_path Path to global JSON configuration (optional)
      * @return true if initialization successful
      */
-    bool initialize(const std::string& task_config_path,
-                   const std::string& global_config_path = "");
-
-    /**
-     * @brief Initialize TaskRunner from environment variables
-     *
-     * Reads configuration paths from:
-     * - TASK_CONFIG_PATH or CONFIG_PATH
-     * - GLOBAL_CONFIG_PATH
-     * - TASK_TYPE (for default configuration)
-     *
-     * @return true if initialization successful
-     */
-    bool initializeFromEnvironment();
+    bool initialize(const std::string& task_config_path);
 
     /**
      * @brief Run the main task execution loop
@@ -94,12 +79,6 @@ public:
      * @return Reference to task configuration
      */
     const TaskConfig& getTaskConfig() const { return task_config_; }
-
-    /**
-     * @brief Get global configuration
-     * @return Reference to global configuration
-     */
-    const GlobalConfig& getGlobalConfig() const { return global_config_; }
 
 private:
     /**

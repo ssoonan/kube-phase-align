@@ -1,0 +1,23 @@
+task:
+  name: "dasm"
+  type: "SINK"
+  period_ms: 5
+  chainId: [1, 2, 3, 4, 5]  # DASM chain
+
+communication:
+  method: "SHM"
+  inputs:
+    - source_task: "planner"
+      size: 2048  # 2KB
+
+runtime:
+  execution_phases:
+    - name: "complete"
+      type: "CPU"
+      ticks:
+        - arch: "aadp"
+          ticks: 2599996
+        - arch: "x86"
+          ticks: 2599996
+        - arch: "agx-orin"
+          ticks: 2599996

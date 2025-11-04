@@ -1,5 +1,6 @@
 #include "core/Utils.h"
 #include "core/TaskConfig.h"
+#include "core/DebugLog.h"
 #include <cstdint>
 #include <ctime>
 #include <cstdlib>
@@ -7,9 +8,13 @@
 #include <iostream>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <yaml-cpp/yaml.h>
 
 namespace Utils {
+
+// Static cache for HardwareSpec to avoid repeated YAML parsing
+static std::map<std::string, HardwareSpec> g_hardware_spec_cache;
 
 // Assembly-based delay cycles (from original C implementation)
 static inline uint64_t standard_code(uint64_t acc) {
@@ -28,9 +33,9 @@ static inline uint64_t standard_code(uint64_t acc) {
 void delay_cycles(uint64_t cycles) {
     // Load hardware spec to get avg_cycles_per_loop
     std::string arch = getEnvironmentVariable("ARCH", "aadp");
-    HardwareSpec hw_spec = loadHardwareSpec(arch);
+    HardwareSpec hw_spec = getOrLoadHardwareSpec(arch);  // ✅ Cached version
 
-    uint64_t loops = cycles / hw_spec.avg_cycles_per_loop;
+    uint64_t loops = static_cast<uint64_t>(std::round(cycles / hw_spec.avg_cycles_per_loop));
     static volatile uint64_t sink;
     uint64_t acc = 1;
 
@@ -135,7 +140,7 @@ HardwareSpec loadHardwareSpec(const std::string& arch, const std::string& hardwa
         YAML::Node config = YAML::LoadFile(hardware_yaml_path);
 
         if (!config["architectures"] || !config["architectures"][arch]) {
-            std::cerr << "[Utils] Architecture '" << arch << "' not found in hardware.yaml, using defaults" << std::endl;
+            DEBUG_LOG_CERR << "[Utils] Architecture '" << arch << "' not found in hardware.yaml, using defaults" << std::endl;
             return spec;
         }
 
@@ -150,13 +155,29 @@ HardwareSpec loadHardwareSpec(const std::string& arch, const std::string& hardwa
         }
 
         if (arch_node["avg_cycles_per_loop"]) {
-            spec.avg_cycles_per_loop = arch_node["avg_cycles_per_loop"].as<int>();
+            spec.avg_cycles_per_loop = arch_node["avg_cycles_per_loop"].as<double>();
         }
 
     } catch (const YAML::Exception& e) {
-        std::cerr << "[Utils] Failed to load hardware.yaml: " << e.what() << std::endl;
-        std::cerr << "[Utils] Using default values for " << arch << std::endl;
+        DEBUG_LOG_CERR << "[Utils] Failed to load hardware.yaml: " << e.what() << std::endl;
+        DEBUG_LOG_CERR << "[Utils] Using default values for " << arch << std::endl;
     }
+
+    return spec;
+}
+
+HardwareSpec getOrLoadHardwareSpec(const std::string& arch) {
+    // Check if already cached
+    auto it = g_hardware_spec_cache.find(arch);
+    if (it != g_hardware_spec_cache.end()) {
+        return it->second;
+    }
+
+    // Not cached, load from file
+    HardwareSpec spec = loadHardwareSpec(arch);
+
+    // Cache for future calls
+    g_hardware_spec_cache[arch] = spec;
 
     return spec;
 }

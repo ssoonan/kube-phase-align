@@ -426,7 +426,7 @@ SCHED_RUNTIME_RATIO=0.8   # deadline일 때만 사용 (default: 0.8)
 HYPER_PERIOD_MS=6600
 
 # Shared Memory
-SHARED_MEMORY_BASE_PATH=/dev/shm/waters2019
+SHARED_MEMORY_BASE_PATH=/dev/shm/rtacc
 ```
 
 **Task-specific 설정 (각 task별로 다름):**
@@ -442,15 +442,15 @@ OFFSET_FOR_PHASE_MS=100.5
 
 ### 4.1 경로 규칙
 
-**Base Path**: `SHARED_MEMORY_BASE_PATH` 환경변수로 설정 (default: `/dev/shm/waters2019`)
+**Base Path**: `SHARED_MEMORY_BASE_PATH` 환경변수로 설정 (default: `/dev/shm/rtacc`)
 
 **Task별 경로**: `{SHARED_MEMORY_BASE_PATH}/{task_name}/data`
 
 **예시:**
 ```bash
-/dev/shm/waters2019/detection/data
-/dev/shm/waters2019/localization/data
-/dev/shm/waters2019/planner/data
+/dev/shm/rtacc/detection/data
+/dev/shm/rtacc/localization/data
+/dev/shm/rtacc/planner/data
 ```
 
 **장점:**
@@ -623,7 +623,7 @@ data:
   ARCH: "aadp"
   LOGGER_IP: "logger-service"
   HYPER_PERIOD_MS: "6600"
-  SHARED_MEMORY_BASE_PATH: "/dev/shm/waters2019"
+  SHARED_MEMORY_BASE_PATH: "/dev/shm/rtacc"
 ```
 
 **Deployment:**

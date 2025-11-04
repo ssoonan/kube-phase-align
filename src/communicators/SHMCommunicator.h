@@ -32,7 +32,7 @@ private:
      * @brief Producer state (for SOURCE/MIDDLE tasks)
      */
     struct ProducerState {
-        std::string shm_path;          // e.g., /dev/shm/waters2019/detection
+        std::string shm_path;          // e.g., /dev/shm/rtacc/detection
         int fd = -1;
         void* mapped_addr = nullptr;
         size_t total_size = 0;
@@ -98,7 +98,7 @@ public:
      * @param input_index Input index (0-based)
      * @return Pointer to current buffer, nullptr if invalid
      */
-    const uint8_t* getInputData(int input_index);
+    const uint8_t* getInputData(int input_index) override;
 
     /**
      * @brief Get number of inputs
@@ -137,7 +137,7 @@ private:
      * @brief Build SHM path for task
      *
      * @param task_name Task name
-     * @return SHM path (e.g., /dev/shm/waters2019/detection)
+     * @return SHM path (e.g., /dev/shm/rtacc/detection)
      */
     std::string buildSHMPath(const std::string& task_name) const;
 
@@ -150,6 +150,18 @@ private:
      * @return File descriptor, or -1 on error
      */
     int ensureSHMFileExists(const std::string& path, size_t size, int flags);
+
+    /**
+     * @brief Ensure SHM file exists with retry mechanism (for Consumer)
+     *
+     * Consumer can create file if Producer hasn't started yet.
+     * Retries up to MAX_RETRIES with delay between attempts.
+     *
+     * @param path SHM file path
+     * @param size File size
+     * @return File descriptor, or -1 on error
+     */
+    int ensureSHMFileExistsWithRetry(const std::string& path, size_t size);
 
     /**
      * @brief Create directory recursively

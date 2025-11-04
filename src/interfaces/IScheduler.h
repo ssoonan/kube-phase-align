@@ -2,9 +2,23 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
-// Forward declarations
-struct SchedulingConfig;
+/**
+ * @brief Scheduling configuration parameters
+ */
+struct SchedulingConfig {
+    int period_ms;                    // Task period in milliseconds
+    int priority;                     // SCHED_FIFO priority (1-99)
+    double offset_for_phase_ms;       // Phase offset in milliseconds
+    int hyper_period_ms;              // Hyper-period in milliseconds (default 6600)
+    std::string sched_type;           // "fifo" or "deadline"
+    double runtime_ratio;             // DEADLINE runtime ratio (default 0.8)
+
+    SchedulingConfig()
+        : period_ms(100), priority(99), offset_for_phase_ms(0.0),
+          hyper_period_ms(6600), sched_type("fifo"), runtime_ratio(0.8) {}
+};
 
 /**
  * @brief Interface for task schedulers
