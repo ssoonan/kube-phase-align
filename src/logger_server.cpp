@@ -250,6 +250,42 @@ void process_e2e_log(const LogMessage& msg) {
     g_total_written++;
 }
 
+// Debug print for E2E message (if --debug flag passed)
+static bool g_debug_mode = false;
+
+void set_debug_mode(bool enabled) {
+    g_debug_mode = enabled;
+}
+
+void print_log_message(const LogMessage& msg) {
+    if (!g_debug_mode) return;
+
+    switch (msg.type) {
+        case LogMessageType::INDIVIDUAL:
+            printf("[DEBUG E2E] INDIVIDUAL - Task: %s, Chain: %u, ID: %lu\n",
+                   msg.data.individual.task_name,
+                   msg.data.individual.chain_id,
+                   msg.data.individual.task_id);
+            break;
+        case LogMessageType::MIDDLE:
+            printf("[DEBUG E2E] MIDDLE - Task: %s, Chain: %u, PrevID: %lu\n",
+                   msg.data.middle.task_name,
+                   msg.data.middle.chain_id,
+                   msg.data.middle.prev_task_id);
+            break;
+        case LogMessageType::E2E:
+            printf("[DEBUG E2E] E2E - Task: %s, Chain: %u, Type: %s, LatencyUS: %.2f\n",
+                   msg.data.e2e.task_name,
+                   msg.data.e2e.chain_id,
+                   msg.data.e2e.chain_type,
+                   msg.data.e2e.e2e_response_time_us);
+            break;
+        default:
+            printf("[DEBUG E2E] UNKNOWN type: %u\n", static_cast<uint32_t>(msg.type));
+            break;
+    }
+}
+
 void process_log_message(const LogMessage& msg) {
     // Validate magic number
     if (msg.magic != LogMessage::MAGIC_NUMBER) {
@@ -259,6 +295,9 @@ void process_log_message(const LogMessage& msg) {
     }
 
     g_total_received++;
+
+    // Debug print before processing
+    print_log_message(msg);
 
     switch (msg.type) {
         case LogMessageType::INDIVIDUAL:
@@ -350,6 +389,7 @@ void print_usage(const char* program_name) {
     printf("Options:\n");
     printf("  --port PORT          UDP port to listen on (default: 9999)\n");
     printf("  --log-path PATH      Log directory (default: logs/)\n");
+    printf("  --debug              Enable debug output for all message types\n");
     printf("  -h, --help           Show this help message\n");
     printf("\n");
     printf("Environment Variables:\n");
@@ -364,6 +404,8 @@ int main(int argc, char* argv[]) {
             g_port = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--log-path") == 0 && i + 1 < argc) {
             g_log_base_path = argv[++i];
+        } else if (strcmp(argv[i], "--debug") == 0) {
+            set_debug_mode(true);
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             print_usage(argv[0]);
             return 0;

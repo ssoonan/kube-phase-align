@@ -20,7 +20,7 @@ spec:
       containers:
       - name: ekf
         image: ghcr.io/snu-rtos/rtacc:latest
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Always
         command: ["/app/main", "/app/config/tasks/ekf.yaml"]
         envFrom:
         - configMapRef:
@@ -41,9 +41,9 @@ spec:
           runAsUser: 0
       volumes:
       - name: shm
-        emptyDir:
-          medium: Memory
-          sizeLimit: 10Mi
+        hostPath:
+          path: /dev/shm/waters2019
+          type: DirectoryOrCreate
       - name: config
         persistentVolumeClaim:
           claimName: rtacc-config-pvc
