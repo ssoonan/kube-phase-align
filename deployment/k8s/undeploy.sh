@@ -43,6 +43,9 @@ kubectl delete service --all -n "$NAMESPACE" --ignore-not-found=true
 echo "Deleting PVC..."
 kubectl delete pvc --all -n "$NAMESPACE" --ignore-not-found=true
 
+kubectl delete pv rtacc-config-pv --ignore-not-found=true 2>/dev/null || true
+kubectl delete pv rtacc-logs-pv --ignore-not-found=true 2>/dev/null || true
+
 echo "Deleting namespace..."
 kubectl delete namespace "$NAMESPACE" --ignore-not-found=true
 
