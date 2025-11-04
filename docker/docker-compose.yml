@@ -1,0 +1,261 @@
+# Docker Compose configuration for rtacc (Realtime Task Chain Container)
+# Config files are mounted from host, not embedded in image
+# Global environment variables loaded from .env file
+
+services:
+  # Logger Service - Receives UDP logs and writes CSV files
+  logger:
+    image: ghcr.io/snu-rtos/rtacc:logger
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-logger
+    env_file:
+      - .env
+    ports:
+      - "9999:9999/udp"
+    volumes:
+      - ./logs:/app/logs
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    restart: on-failure
+
+  # SOURCE Tasks - Initiate task chains
+  detection:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-detection
+    command: ["/app/main", "/app/config/tasks/detection.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+    restart: on-failure
+
+  sfm:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-sfm
+    command: ["/app/main", "/app/config/tasks/sfm.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+    restart: on-failure
+
+  lane:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-lane
+    command: ["/app/main", "/app/config/tasks/lane.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+    restart: on-failure
+
+  lidar-grabber:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-lidar-grabber
+    command: ["/app/main", "/app/config/tasks/lidar-grabber.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+    restart: on-failure
+
+  canbus-polling:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-canbus-polling
+    command: ["/app/main", "/app/config/tasks/canbus-polling.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+    restart: on-failure
+
+  dasm:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-dasm
+    command: ["/app/main", "/app/config/tasks/dasm.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+    restart: on-failure
+
+  # MIDDLE Tasks - Process and forward data
+  localization:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-localization
+    command: ["/app/main", "/app/config/tasks/localization.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+      - lidar-grabber
+      - canbus-polling
+    restart: on-failure
+
+  ekf:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-ekf
+    command: ["/app/main", "/app/config/tasks/ekf.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+      - localization
+    restart: on-failure
+
+  # MIDDLE/SINK Task - Converges all chains and measures E2E latency
+  planner:
+    image: ghcr.io/snu-rtos/rtacc:latest
+    privileged: true
+    cap_add:
+      - SYS_NICE      # Required for sched_setscheduler()
+      - SYS_ADMIN     # Required for SCHED_DEADLINE
+    ulimits:
+      rtprio: 99      # Real-time priority limit
+      memlock: -1     # Unlimited memory locking
+    user: "0:0"  # Run as root to solve permission issues
+    container_name: rtacc-planner
+    command: ["/app/main", "/app/config/tasks/planner.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - shm-volume:/dev/shm/waters2019
+      - ../config:/app/config:ro
+    networks:
+      - rtacc-net
+    depends_on:
+      - logger
+      - detection
+      - sfm
+      - lane
+      - ekf
+      - dasm
+    restart: on-failure
+
+# Shared Volumes
+volumes:
+  # In-memory tmpfs for lock-free IPC
+  shm-volume:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=100m"
+
+# Custom bridge network
+networks:
+  rtacc-net:
+    driver: bridge

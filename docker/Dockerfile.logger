@@ -1,0 +1,58 @@
+# Multi-stage Docker build for RTACC Logger Server
+# Logger server image - receives UDP logs and writes CSV files
+#
+# Usage: docker run -p 9999:9999/udp -v ./logs:/app/logs ghcr.io/snu-rtos/RTACC:logger
+
+# Build stage
+FROM ubuntu:22.04 AS builder
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    cmake \
+    pkg-config \
+    git \
+    libssl-dev \
+    libyaml-cpp-dev \
+    nlohmann-json3-dev \
+    libspdlog-dev \
+    libgtest-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set working directory
+WORKDIR /build
+
+# Copy source code
+COPY src/ src/
+COPY CMakeLists.txt .
+
+# Build the application
+RUN mkdir build && cd build && \
+    cmake .. -DCMAKE_BUILD_TYPE=Release && \
+    make -j$(nproc)
+
+# Runtime stage
+FROM ubuntu:22.04
+
+# Install runtime dependencies
+RUN apt-get update && apt-get install -y \
+    libyaml-cpp0.7 \
+    libspdlog1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create app directory
+WORKDIR /app
+
+# Copy built logger-server binary
+COPY --from=builder /build/build/logger-server /app/
+
+# Create log directory
+RUN mkdir -p /app/logs && \
+    chmod 777 /app/logs
+
+# Expose UDP port
+EXPOSE 9999/udp
+
+# Entrypoint: logger-server with configurable --port and --log-path
+ENTRYPOINT ["/app/logger-server"]
+CMD ["--port", "9999", "--log-path", "/app/logs/"]
