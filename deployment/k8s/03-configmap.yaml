@@ -10,6 +10,6 @@ data:
   LOGGER_IP: "logger-service"
   LOGGER_PORT: "9999"
   ENABLE_ASYNC_LOGGING: "1"
-  HYPER_PERIOD_MS: "6600"
+  HYPER_PERIOD_MS: "1"
   SHARED_MEMORY_BASE_PATH: "/dev/shm/rtacc"
   LOG_BASE_PATH: "/app/logs"

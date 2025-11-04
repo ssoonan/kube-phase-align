@@ -211,7 +211,7 @@ bool AsyncLogger::sendLogMessage(const LogMessage& message) {
 
     ssize_t sent = sendto(udp_socket_, &message, sizeof(message), 0,
                          (struct sockaddr*)&server_addr_, sizeof(server_addr_));
-
+    // TODO: 이런 에러는 production에서도 보이게 하기
     if (sent != sizeof(message)) {
         DEBUG_LOG("UDP send failed: %s (sent %zd/%zu bytes)",
                  strerror(errno), sent, sizeof(message));
