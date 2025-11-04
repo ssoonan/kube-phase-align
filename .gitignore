@@ -1,7 +1,7 @@
 build
 logs
 data
-
+scenario*
 
 __pycache__
 *.pyc
