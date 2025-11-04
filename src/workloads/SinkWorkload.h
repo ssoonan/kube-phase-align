@@ -10,21 +10,6 @@
 #include <vector>
 #include <atomic>
 
-/**
- * @brief Latency breakdown structure for debugging
- */
-struct LatencyBreakdownSink {
-    uint64_t arrival_time_us;
-    uint64_t collection_end_us;
-    uint64_t simulation_end_us;
-    uint64_t completion_time_us;
-
-    double collection_time_us;
-    double simulation_time_us;
-    double logging_time_us;
-    double total_time_us;
-};
-
 class SinkWorkload : public IWorkload {
 private:
     TaskConfig config_;
@@ -36,10 +21,6 @@ private:
     bool first_task_recorded_;
     std::atomic<bool> should_stop_;
     uint64_t iteration_count_;
-
-    // Debugging: latency breakdown
-    bool enable_latency_debug_;
-    LatencyBreakdownSink latency_breakdown_;
 
 public:
     SinkWorkload();

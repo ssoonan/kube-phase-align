@@ -11,10 +11,8 @@
 
 SinkWorkload::SinkWorkload()
     : task_sequence_(0), first_task_recorded_(false),
-      should_stop_(false), iteration_count_(0),
-      enable_latency_debug_(false) {
+      should_stop_(false), iteration_count_(0) {
     std::memset(&first_task_start_, 0, sizeof(first_task_start_));
-    std::memset(&latency_breakdown_, 0, sizeof(latency_breakdown_));
 }
 
 bool SinkWorkload::initialize(const TaskConfig& config) {
@@ -28,59 +26,28 @@ bool SinkWorkload::initialize(const TaskConfig& config) {
         return false;
     }
 
-    // Check for latency debugging flag
-    const char* debug_env = std::getenv("ENABLE_LATENCY_DEBUG");
-    enable_latency_debug_ = (debug_env != nullptr && std::string(debug_env) == "1");
-
-    DEBUG_LOG_COUT << "[SinkWorkload] Initialized: " << config_.name
-              << (enable_latency_debug_ ? " [LATENCY_DEBUG ENABLED]" : "") << std::endl;
+    DEBUG_LOG_COUT << "[SinkWorkload] Initialized: " << config_.name << std::endl;
     return true;
 }
 
 void SinkWorkload::execute() {
-    if (!enable_latency_debug_) {
-        // Fast path without debugging
-        uint64_t arrival_time_us = calculateArrivalTime();
-        DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
+    // Calculate deterministic arrival time
+    uint64_t arrival_time_us = calculateArrivalTime();
+    DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
 
-        // ✅ Optimized: No vector allocation, direct pointer + count
-        AccumulatedChain* all_chains = nullptr;
-        uint32_t num_chains = collectAccumulatedChains(all_chains);
-        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << num_chains << " chains" << std::endl;
+    // ✅ Optimized: No vector allocation, direct pointer + count
+    AccumulatedChain* all_chains = nullptr;
+    uint32_t num_chains = collectAccumulatedChains(all_chains);
+    DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << num_chains << " chains" << std::endl;
 
-        executeSimulationPhases();
+    executeSimulationPhases();
 
-        struct timespec completion_time;
-        clock_gettime(CLOCK_MONOTONIC, &completion_time);
-        logIndividualExecution(arrival_time_us, completion_time);
-        logE2ELatencies(num_chains, all_chains, completion_time);
+    struct timespec completion_time;
+    clock_gettime(CLOCK_MONOTONIC, &completion_time);
+    logIndividualExecution(arrival_time_us, completion_time);
+    logE2ELatencies(num_chains, all_chains, completion_time);
 
-        task_sequence_++;
-    } else {
-        // Debug path with latency breakdown
-        latency_breakdown_.arrival_time_us = getCurrentTimeMicroseconds();
-        DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
-
-        // ✅ Optimized: No vector allocation, direct pointer + count
-        AccumulatedChain* all_chains = nullptr;
-        uint32_t num_chains = collectAccumulatedChains(all_chains);
-        DEBUG_LOG_COUT << "[" << config_.name << "] Collected " << num_chains << " chains" << std::endl;
-        latency_breakdown_.collection_end_us = getCurrentTimeMicroseconds();
-
-        executeSimulationPhases();
-        latency_breakdown_.simulation_end_us = getCurrentTimeMicroseconds();
-
-        struct timespec completion_time;
-        clock_gettime(CLOCK_MONOTONIC, &completion_time);
-        latency_breakdown_.completion_time_us = getCurrentTimeMicroseconds();
-
-        logIndividualExecution(latency_breakdown_.arrival_time_us, completion_time);
-        logE2ELatencies(num_chains, all_chains, completion_time);
-
-        printLatencyBreakdown();
-
-        task_sequence_++;
-    }
+    task_sequence_++;
 }
 
 void SinkWorkload::shutdown() {
@@ -210,41 +177,6 @@ uint64_t SinkWorkload::getCurrentTimeMicroseconds() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
-}
-
-void SinkWorkload::printLatencyBreakdown() {
-    latency_breakdown_.collection_time_us =
-        (double)(latency_breakdown_.collection_end_us - latency_breakdown_.arrival_time_us);
-    latency_breakdown_.simulation_time_us =
-        (double)(latency_breakdown_.simulation_end_us - latency_breakdown_.collection_end_us);
-    latency_breakdown_.logging_time_us =
-        (double)(latency_breakdown_.completion_time_us - latency_breakdown_.simulation_end_us);
-    latency_breakdown_.total_time_us =
-        (double)(latency_breakdown_.completion_time_us - latency_breakdown_.arrival_time_us);
-
-    DEBUG_LOG_COUT << "\n╔════════════════════════════════════════════════════════════╗\n"
-              << "║  LATENCY BREAKDOWN for " << config_.name << " (Task #" << task_sequence_ << ")\n"
-              << "╠════════════════════════════════════════════════════════════╣\n"
-              << "║  Phase                          Time (μs)      % of Total\n"
-              << "║────────────────────────────────────────────────────────────\n";
-
-    printf("║  1. Data Collection             %10.2f μs      %6.2f%%\n",
-           latency_breakdown_.collection_time_us,
-           (latency_breakdown_.collection_time_us / latency_breakdown_.total_time_us) * 100.0);
-
-    printf("║  2. Simulation Phases           %10.2f μs      %6.2f%%\n",
-           latency_breakdown_.simulation_time_us,
-           (latency_breakdown_.simulation_time_us / latency_breakdown_.total_time_us) * 100.0);
-
-    printf("║  3. Logging & Completion        %10.2f μs      %6.2f%%\n",
-           latency_breakdown_.logging_time_us,
-           (latency_breakdown_.logging_time_us / latency_breakdown_.total_time_us) * 100.0);
-
-    printf("║────────────────────────────────────────────────────────────\n");
-    printf("║  TOTAL                          %10.2f μs     100.00%%\n",
-           latency_breakdown_.total_time_us);
-
-    DEBUG_LOG_COUT << "╚════════════════════════════════════════════════════════════╝\n" << std::endl;
 }
 
 void SinkWorkload::run(uint64_t max_iterations) {
