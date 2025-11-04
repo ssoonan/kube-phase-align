@@ -21,7 +21,7 @@
 
 SHMCommunicator::SHMCommunicator()
     : task_name_(""),
-      shm_base_path_("/dev/shm/waters2019") {
+      shm_base_path_("/dev/shm/rtacc") {
 }
 
 SHMCommunicator::~SHMCommunicator() {
@@ -30,7 +30,7 @@ SHMCommunicator::~SHMCommunicator() {
 
 bool SHMCommunicator::initialize(const CommunicationConfig& config) {
     // Get SHM base path from environment variable
-    shm_base_path_ = Utils::getEnvironmentVariable("SHARED_MEMORY_PATH", "/dev/shm/waters2019");
+    shm_base_path_ = Utils::getEnvironmentVariable("SHARED_MEMORY_PATH", "/dev/shm/rtacc");
 
     // Create base directory
     if (!createDirectory(shm_base_path_)) {

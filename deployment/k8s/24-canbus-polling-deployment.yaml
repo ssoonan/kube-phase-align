@@ -35,14 +35,14 @@ spec:
           runAsUser: 0
         volumeMounts:
         - name: shm
-          mountPath: /dev/shm/waters2019
+          mountPath: /dev/shm/rtacc
         - name: config
           mountPath: /app/config
           readOnly: true
       volumes:
       - name: shm
         hostPath:
-          path: /dev/shm/waters2019
+          path: /dev/shm/rtacc
           type: DirectoryOrCreate
       - name: config
         persistentVolumeClaim:

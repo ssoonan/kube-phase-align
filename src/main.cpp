@@ -20,7 +20,7 @@
  *   - HYPER_PERIOD_MS: Hyper period in ms (default: 6600)
  *   - SCHED_TYPE: Scheduler type (default: fifo)
  *   - ENABLE_ASYNC_LOGGING: Enable UDP logging (default: 1)
- *   - SHARED_MEMORY_BASE_PATH: SHM base path (default: /dev/shm/waters2019)
+ *   - SHARED_MEMORY_BASE_PATH: SHM base path (default: /dev/shm/rtacc)
  */
 
 void printUsage(const char* program_name) {

@@ -7,9 +7,9 @@ metadata:
     app: rtacc
 data:
   ARCH: "x86"
-  LOGGER_IP: "logger"
+  LOGGER_IP: "logger-service"
   LOGGER_PORT: "9999"
   ENABLE_ASYNC_LOGGING: "1"
   HYPER_PERIOD_MS: "6600"
-  SHARED_MEMORY_BASE_PATH: "/dev/shm/waters2019"
+  SHARED_MEMORY_BASE_PATH: "/dev/shm/rtacc"
   LOG_BASE_PATH: "/app/logs"

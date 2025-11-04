@@ -215,7 +215,7 @@ typedef struct {
 
 // Producer
 typedef struct {
-    char shm_path[256];              // /dev/shm/waters2019/{task_name}
+    char shm_path[256];              // /dev/shm/rtacc/{task_name}
     int fd;
     void *mapped_addr;
     size_t total_size;
@@ -276,7 +276,7 @@ private:
 
     // Producer state
     struct ProducerState {
-        std::string shm_path;          // /dev/shm/waters2019/{task_name}/data
+        std::string shm_path;          // /dev/shm/rtacc/{task_name}/data
         int fd = -1;
         void* mapped_addr = nullptr;
         size_t total_size = 0;
@@ -300,7 +300,7 @@ private:
     std::unique_ptr<ConsumerState> consumer_;
 
     std::string task_name_;
-    std::string shm_base_path_;        // default: /dev/shm/waters2019
+    std::string shm_base_path_;        // default: /dev/shm/rtacc
 
 public:
     SHMCommunicator();
@@ -658,7 +658,7 @@ void executeSimulationPhases() {
 ```cpp
 std::string SHMCommunicator::buildSHMPath(const std::string& task_name) {
     std::string base = Utils::getEnvironmentVariable("SHARED_MEMORY_BASE_PATH",
-                                                     "/dev/shm/waters2019");
+                                                     "/dev/shm/rtacc");
 
     // task_name을 lowercase로 변환
     std::string task_lower;
@@ -672,8 +672,8 @@ std::string SHMCommunicator::buildSHMPath(const std::string& task_name) {
 ```
 
 **예시:**
-- Detection: `/dev/shm/waters2019/detection/data`
-- Planner: `/dev/shm/waters2019/planner/data`
+- Detection: `/dev/shm/rtacc/detection/data`
+- Planner: `/dev/shm/rtacc/planner/data`
 
 ---
 
@@ -689,7 +689,7 @@ cd task-runner
 ```bash
 # 환경변수 설정
 export ARCH=aadp
-export SHARED_MEMORY_BASE_PATH=/dev/shm/waters2019
+export SHARED_MEMORY_BASE_PATH=/dev/shm/rtacc
 export HYPER_PERIOD_MS=6600
 export LOGGER_IP=127.0.0.1
 export SCHED_TYPE=fifo

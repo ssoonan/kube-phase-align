@@ -28,7 +28,7 @@ COPY CMakeLists.txt .
 
 # Build the application
 RUN mkdir build && cd build && \
-    cmake .. -DCMAKE_BUILD_TYPE=Debug && \
+    cmake .. -DCMAKE_BUILD_TYPE=Production && \
     make -j$(nproc)
 
 # Runtime stage
@@ -47,7 +47,7 @@ WORKDIR /app
 COPY --from=builder /build/build/main /app/
 
 # Create required directories
-RUN mkdir -p /app/logs /dev/shm/waters2019 && \
-    chmod 777 /app/logs /dev/shm/waters2019
+RUN mkdir -p /app/logs /dev/shm/rtacc && \
+    chmod 777 /app/logs /dev/shm/rtacc
 
 CMD ["/app/main"]

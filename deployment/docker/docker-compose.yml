@@ -21,7 +21,7 @@ services:
       - "9999:9999/udp"
     volumes:
       - ./logs:/app/logs
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -43,7 +43,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -66,7 +66,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -89,7 +89,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -112,7 +112,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -135,7 +135,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -158,7 +158,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -182,7 +182,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -207,7 +207,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net
@@ -232,7 +232,7 @@ services:
     env_file:
       - .env
     volumes:
-      - shm-volume:/dev/shm/waters2019
+      - shm-volume:/dev/shm/rtacc
       - ../config:/app/config:ro
     networks:
       - rtacc-net

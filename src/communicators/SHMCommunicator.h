@@ -32,7 +32,7 @@ private:
      * @brief Producer state (for SOURCE/MIDDLE tasks)
      */
     struct ProducerState {
-        std::string shm_path;          // e.g., /dev/shm/waters2019/detection
+        std::string shm_path;          // e.g., /dev/shm/rtacc/detection
         int fd = -1;
         void* mapped_addr = nullptr;
         size_t total_size = 0;
@@ -137,7 +137,7 @@ private:
      * @brief Build SHM path for task
      *
      * @param task_name Task name
-     * @return SHM path (e.g., /dev/shm/waters2019/detection)
+     * @return SHM path (e.g., /dev/shm/rtacc/detection)
      */
     std::string buildSHMPath(const std::string& task_name) const;
 

@@ -129,7 +129,7 @@ export LOGGER_IP
 export LOGGER_PORT
 export ENABLE_ASYNC_LOGGING
 export HYPER_PERIOD_MS
-export SHARED_MEMORY_BASE_PATH="/dev/shm/waters2019"
+export SHARED_MEMORY_BASE_PATH="/dev/shm/rtacc"
 
 # Array to store PIDs
 declare -a TASK_PIDS=()

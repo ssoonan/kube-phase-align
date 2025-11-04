@@ -142,7 +142,7 @@ struct TaskConfig {
           arch("aadp"), logger_ip("127.0.0.1"), logger_port(9999),
           sched_type("fifo"), sched_runtime_ratio(0.8),
           hyper_period_ms(6600), offset_for_phase_ms(0.0),
-          shm_base_path("/dev/shm/waters2019") {}
+          shm_base_path("/dev/shm/rtacc") {}
 
     /**
      * @brief Load configuration from YAML file
@@ -205,7 +205,7 @@ struct TaskConfig {
 
     /**
      * @brief Get SHM path for this task
-     * @return Shared memory path (e.g., /dev/shm/waters2019/detection/data)
+     * @return Shared memory path (e.g., /dev/shm/rtacc/detection/data)
      */
     std::string getSHMPath() const;
 

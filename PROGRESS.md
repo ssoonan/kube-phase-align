@@ -147,7 +147,7 @@
   - Multiple inputs 지원
 
 - **SHM 경로 규칙**: `{SHARED_MEMORY_BASE_PATH}/{task_name}`
-  - 예: `/dev/shm/waters2019/detection`
+  - 예: `/dev/shm/rtacc/detection`
 
 - **Create-if-not-exists 패턴**: Race condition 방지
 
@@ -260,7 +260,7 @@ make -j4
 ```bash
 # 환경변수 설정
 export ARCH=aadp
-export SHARED_MEMORY_PATH=/dev/shm/waters2019
+export SHARED_MEMORY_PATH=/dev/shm/rtacc
 
 # 실행
 ./build/task-runner
@@ -271,8 +271,8 @@ export SHARED_MEMORY_PATH=/dev/shm/waters2019
 ```
 === TaskRunner - Detection Task Test ===
 [Main] Loaded config: detection (arch=aadp, period=200ms)
-[SHM] Created new file: /dev/shm/waters2019/detection (1536012 bytes)
-[SHM] Producer initialized: /dev/shm/waters2019/detection (buffer_size=768000, total=1536012)
+[SHM] Created new file: /dev/shm/rtacc/detection (1536012 bytes)
+[SHM] Producer initialized: /dev/shm/rtacc/detection (buffer_size=768000, total=1536012)
 [SourceWorkload] Initialized: detection (period=200ms, output=768000 bytes, chain=5)
 [Main] Starting execution loop (press Ctrl+C to stop)
 
@@ -293,7 +293,7 @@ export SHARED_MEMORY_PATH=/dev/shm/waters2019
 
 [Main] Shutting down...
 [SourceWorkload] Shutting down: detection (executed 5 iterations)
-[SHM] Cleaned up producer: /dev/shm/waters2019/detection
+[SHM] Cleaned up producer: /dev/shm/rtacc/detection
 [Main] Completed 5 iterations
 === Test Complete ===
 ```
