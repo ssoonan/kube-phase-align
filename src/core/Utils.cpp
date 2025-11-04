@@ -33,7 +33,7 @@ static inline uint64_t standard_code(uint64_t acc) {
 void delay_cycles(uint64_t cycles) {
     // Load hardware spec to get avg_cycles_per_loop
     std::string arch = getEnvironmentVariable("ARCH", "aadp");
-    HardwareSpec hw_spec = loadHardwareSpec(arch);
+    HardwareSpec hw_spec = getOrLoadHardwareSpec(arch);  // ✅ Cached version
 
     uint64_t loops = static_cast<uint64_t>(std::round(cycles / hw_spec.avg_cycles_per_loop));
     static volatile uint64_t sink;

@@ -106,7 +106,7 @@ uint32_t SinkWorkload::collectAccumulatedChains(AccumulatedChain*& out_chains) {
     // Note: Sink doesn't need to store chains like Middle does (no output buffer)
     // We just collect them for E2E logging
     // For simplicity, store in a temporary static buffer (bounded by max inputs)
-    static AccumulatedChain temp_chains[256];  // Max 256 chains
+    static AccumulatedChain temp_chains[32];  // Max 32 chains
     uint32_t total_chains = 0;
 
     for (size_t i = 0; i < config_.communication.inputs.size(); i++) {
@@ -120,7 +120,7 @@ uint32_t SinkWorkload::collectAccumulatedChains(AccumulatedChain*& out_chains) {
         const AccumulatedChain* input_chains = reinterpret_cast<const AccumulatedChain*>(
             input_data + sizeof(TaskHeader));
 
-        for (uint32_t j = 0; j < input_header->num_chains && total_chains < 256; j++) {
+        for (uint32_t j = 0; j < input_header->num_chains && total_chains < 32; j++) {
             temp_chains[total_chains] = input_chains[j];
             DEBUG_LOG_COUT << "[" << config_.name << "] Chain " << input_chains[j].chain_id
                       << " start=" << (input_chains[j].start_time / 1000.0) << "ms" << std::endl;
