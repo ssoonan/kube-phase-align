@@ -20,7 +20,7 @@ spec:
       containers:
       - name: lane
         image: ghcr.io/snu-rtos/rtacc:latest
-        imagePullPolicy: Always
+        imagePullPolicy: IfNotPresent
         command: ["/app/main", "/app/config/tasks/lane.yaml"]
         envFrom:
         - configMapRef:
