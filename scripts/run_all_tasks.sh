@@ -3,7 +3,7 @@
 ##############################################################################
 # run_all_tasks.sh - Execute all tasks with TaskRunner
 #
-# This script launches all task configurations in parallel using task-runner-main
+# This script launches all task configurations in parallel using main
 # Each task runs in its own process with independent scheduler
 #
 # Usage:
@@ -115,10 +115,10 @@ fi
 # Create log directory
 mkdir -p "$LOG_BASE_PATH"
 
-# Check if task-runner-main exists
-if [ ! -x "$BUILD_DIR/task-runner-main" ]; then
-    echo "[ERROR] task-runner-main not found: $BUILD_DIR/task-runner-main"
-    echo "[ERROR] Build it first: cmake --build build --target task-runner-main"
+# Check if main exists
+if [ ! -x "$BUILD_DIR/main" ]; then
+    echo "[ERROR] main not found: $BUILD_DIR/main"
+    echo "[ERROR] Build it first: cmake --build build --target main"
     exit 1
 fi
 
@@ -225,10 +225,10 @@ for task_name in "${!TASK_CONFIGS[@]}"; do
 
     if [ $DEBUG_MODE -eq 1 ]; then
         # Debug mode: log to both file and stdout
-        "$BUILD_DIR/task-runner-main" "$config_path" 2>&1 | tee "$log_file" &
+        "$BUILD_DIR/main" "$config_path" 2>&1 | tee "$log_file" &
     else
         # Production mode: log to file only
-        "$BUILD_DIR/task-runner-main" "$config_path" > "$log_file" 2>&1 &
+        "$BUILD_DIR/main" "$config_path" > "$log_file" 2>&1 &
     fi
 
     TASK_PID=$!

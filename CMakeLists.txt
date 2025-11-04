@@ -104,8 +104,8 @@ set(LOGGER_SOURCES
 )
 
 # Create production task-runner executable
-add_executable(task-runner-main
-    src/task_runner_main.cpp
+add_executable(main
+    src/main.cpp
     ${CORE_SOURCES}
     ${SCHEDULER_SOURCES}
     ${WORKLOAD_SOURCES}
@@ -119,7 +119,7 @@ add_executable(logger-server
 )
 
 # Link libraries
-target_link_libraries(task-runner-main
+target_link_libraries(main
     PRIVATE
     nlohmann_json::nlohmann_json
     yaml-cpp
@@ -142,7 +142,7 @@ target_link_libraries(logger-server
 # endif()
 
 # Install targets
-install(TARGETS task-runner-main logger-server
+install(TARGETS main logger-server
     RUNTIME DESTINATION bin
 )
 
