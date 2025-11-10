@@ -202,21 +202,6 @@ public:
     }
 
     /**
-     * @brief Get vector of accumulated chains (for easier manipulation)
-     * @return Vector of AccumulatedChain objects
-     */
-    std::vector<AccumulatedChain> getChainsVector() const {
-        const TaskHeader* header = getHeader();
-        const AccumulatedChain* chains = getChains();
-
-        std::vector<AccumulatedChain> result;
-        for (uint32_t i = 0; i < header->num_chains; i++) {
-            result.push_back(chains[i]);
-        }
-        return result;
-    }
-
-    /**
      * @brief Get pointer to payload data section
      *
      * @return Payload data pointer (after header + chains)
