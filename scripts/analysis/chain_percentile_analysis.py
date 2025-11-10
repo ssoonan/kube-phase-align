@@ -124,27 +124,28 @@ class ChainPercentileAnalyzer:
 
         for chain_id in sorted(scenario_data.keys()):
             df = scenario_data[chain_id]
-            latencies = df['e2e_latency_us'].values
+            latencies_us = df['e2e_latency_us'].values
+            latencies_ms = latencies_us / 1000.0  # μs → ms 변환
 
-            # 기본 통계
+            # 기본 통계 (ms 단위)
             stats = {
                 'chain_id': chain_id,
-                'count': len(latencies),
-                'mean': np.mean(latencies),
-                'std': np.std(latencies),
-                'min': np.min(latencies),
-                'max': np.max(latencies),
+                'count': len(latencies_ms),
+                'mean': np.mean(latencies_ms),
+                'std': np.std(latencies_ms),
+                'min': np.min(latencies_ms),
+                'max': np.max(latencies_ms),
             }
 
-            # Percentile 계산
-            percentiles = self.calculate_percentiles(latencies, [50, 95, 99, 99.9])
+            # Percentile 계산 (ms 단위)
+            percentiles = self.calculate_percentiles(latencies_ms, [50, 95, 99, 99.9])
             stats.update(percentiles)
 
             scenario_stats[chain_id] = stats
-            self.results[chain_id][scenario_name] = latencies
+            self.results[chain_id][scenario_name] = latencies_ms
 
             # 콘솔 출력
-            self._print_chain_stats(scenario_name, chain_id, stats, latencies)
+            self._print_chain_stats(scenario_name, chain_id, stats, latencies_ms)
 
         self.percentile_stats[scenario_name] = scenario_stats
         return True
@@ -163,14 +164,14 @@ class ChainPercentileAnalyzer:
 
         print(f"\n🔗 {chain_name} (Chain {chain_id}):")
         print(f"   Samples: {stats['count']:>6} | "
-              f"Mean: {stats['mean']:>8.2f}μs | "
-              f"Std: {stats['std']:>8.2f}μs")
-        print(f"   Min: {stats['min']:>8.2f}μs | "
-              f"Max: {stats['max']:>8.2f}μs")
-        print(f"   P50:  {stats['p50']:>8.2f}μs | "
-              f"P95:  {stats['p95']:>8.2f}μs | "
-              f"P99:  {stats['p99']:>8.2f}μs | "
-              f"P99.9: {stats['p99_9']:>8.2f}μs")
+              f"Mean: {stats['mean']:>8.2f}ms | "
+              f"Std: {stats['std']:>8.2f}ms")
+        print(f"   Min: {stats['min']:>8.2f}ms | "
+              f"Max: {stats['max']:>8.2f}ms")
+        print(f"   P50:  {stats['p50']:>8.2f}ms | "
+              f"P95:  {stats['p95']:>8.2f}ms | "
+              f"P99:  {stats['p99']:>8.2f}ms | "
+              f"P99.9: {stats['p99_9']:>8.2f}ms")
 
     def export_percentile_csv(self):
         """모든 시나리오의 percentile 통계를 CSV로 내보내기"""
@@ -186,14 +187,14 @@ class ChainPercentileAnalyzer:
                     'scenario': scenario_name,
                     'chain_id': chain_id,
                     'count': stats['count'],
-                    'mean_us': round(stats['mean'], 2),
-                    'std_us': round(stats['std'], 2),
-                    'min_us': round(stats['min'], 2),
-                    'max_us': round(stats['max'], 2),
-                    'p50_us': round(stats['p50'], 2),
-                    'p95_us': round(stats['p95'], 2),
-                    'p99_us': round(stats['p99'], 2),
-                    'p99_9_us': round(stats['p99_9'], 2),
+                    'mean_ms': round(stats['mean'], 2),
+                    'std_ms': round(stats['std'], 2),
+                    'min_ms': round(stats['min'], 2),
+                    'max_ms': round(stats['max'], 2),
+                    'p50_ms': round(stats['p50'], 2),
+                    'p95_ms': round(stats['p95'], 2),
+                    'p99_ms': round(stats['p99'], 2),
+                    'p99_9_ms': round(stats['p99_9'], 2),
                 }
                 all_rows.append(row)
 
@@ -209,40 +210,33 @@ class ChainPercentileAnalyzer:
 
         return all_rows
 
-    def plot_percentile_comparison(self):
-        """Chain별 percentile 분포 - 각 chain마다 percentile 비교"""
+    def plot_boxplot_by_chain(self):
+        """Chain별 Boxplot - 99th, 99.9th, max 분포"""
 
         scenarios = sorted(self.percentile_stats.keys())
         chain_ids = sorted(set(cid for scenario_stats in self.percentile_stats.values()
                               for cid in scenario_stats.keys()))
 
         if not scenarios or not chain_ids:
-            print("⚠️  그래프를 그릴 데이터가 없습니다.")
+            print("⚠️  Boxplot 데이터가 없습니다.")
             return
 
         chain_names = {
             1: "LiDAR", 2: "CAN", 3: "SFM", 4: "Lane", 5: "Detection"
         }
 
-        # Chain별 subplot - 각 chain에서 percentile 분포 비교
-        fig, axes = plt.subplots(1, len(chain_ids), figsize=(5 * len(chain_ids), 6))
+        percentile_labels = ['P99', 'P99.9', 'Max']
+        percentile_keys = ['p99', 'p99_9', 'max']
 
-        if len(chain_ids) == 1:
-            axes = [axes]
-
-        fig.suptitle('E2E Latency Percentile Distribution by Chain (All Scenarios)',
-                     fontsize=16, fontweight='bold')
-
-        percentiles_to_plot = [('p99', 'P99'), ('p99_9', 'P99.9'), ('max', 'Max')]
-        colors = ['#1f77b4', '#ff7f0e', '#d62728']  # Blue, Orange, Red
-
-        for ax, chain_id in zip(axes, chain_ids):
+        # 각 chain별로 별도 figure 생성
+        for chain_id in chain_ids:
             chain_name = chain_names.get(chain_id, f'Chain {chain_id}')
 
-            x = np.arange(len(scenarios))
-            width = 0.25
+            fig, ax = plt.subplots(figsize=(8, 6))
 
-            for p_idx, (percentile_key, percentile_label) in enumerate(percentiles_to_plot):
+            # 데이터 수집
+            data_for_boxplot = []
+            for percentile_key in percentile_keys:
                 values = []
                 for scenario in scenarios:
                     if chain_id in self.percentile_stats[scenario]:
@@ -250,161 +244,63 @@ class ChainPercentileAnalyzer:
                             values.append(self.percentile_stats[scenario][chain_id]['max'])
                         else:
                             values.append(self.percentile_stats[scenario][chain_id][percentile_key])
-                    else:
-                        values.append(0)
+                data_for_boxplot.append(values)
 
-                ax.bar(x + p_idx * width, values, width, label=percentile_label,
-                       color=colors[p_idx], alpha=0.8)
+            # Boxplot 생성
+            bp = ax.boxplot(data_for_boxplot, labels=percentile_labels, patch_artist=True)
 
-            ax.set_xlabel('Scenario', fontweight='bold')
-            ax.set_ylabel('Latency (μs)', fontweight='bold')
-            ax.set_title(chain_name, fontweight='bold', fontsize=12)
-            ax.set_xticks(x + width)
-            ax.set_xticklabels([s.replace('scenario1_', '') for s in scenarios],
-                               rotation=45, ha='right')
-            ax.legend(fontsize=10)
+            # 색상 적용
+            colors = ['#1f77b4', '#ff7f0e', '#d62728']  # Blue, Orange, Red
+            for patch, color in zip(bp['boxes'], colors):
+                patch.set_facecolor(color)
+                patch.set_alpha(0.6)
+
+            ax.set_ylabel('Latency (ms)', fontweight='bold', fontsize=12)
+            ax.set_xlabel('Percentile', fontweight='bold', fontsize=12)
+            ax.set_title(f'{chain_name} - E2E Latency Distribution', fontweight='bold', fontsize=14)
             ax.grid(axis='y', alpha=0.3)
 
-        plt.tight_layout()
+            plt.tight_layout()
 
-        # 저장
-        plot_path = os.path.join(self.output_dir, "chain_percentile_comparison.png")
-        plt.savefig(plot_path, dpi=300, bbox_inches='tight')
-        print(f"✅ Chain별 Percentile 비교 그래프 저장: {plot_path}")
-        plt.close()
+            # 저장
+            plot_path = os.path.join(self.output_dir, f"boxplot_chain_{chain_id}.png")
+            plt.savefig(plot_path, dpi=300, bbox_inches='tight')
+            print(f"✅ Chain {chain_id} Boxplot 저장: {plot_path}")
+            plt.close()
 
-    def plot_distribution_by_chain(self):
-        """Chain별 latency 분포 - Violin plot으로 시나리오별 분포 비교"""
+    def plot_distribution_histogram_by_chain(self):
+        """Chain별 Histogram - 99th, 99.9th, max 분포"""
 
         scenarios = sorted(self.percentile_stats.keys())
-        chain_ids = sorted(self.results.keys())
+        chain_ids = sorted(set(cid for scenario_stats in self.percentile_stats.values()
+                              for cid in scenario_stats.keys()))
 
         if not chain_ids:
-            print("⚠️  분포 그래프를 그릴 데이터가 없습니다.")
+            print("⚠️  Distribution 그래프를 그릴 데이터가 없습니다.")
             return
 
         chain_names = {
             1: "LiDAR", 2: "CAN", 3: "SFM", 4: "Lane", 5: "Detection"
         }
 
-        # Chain별 subplot - Violin plot으로 분포 표시
-        fig, axes = plt.subplots(1, len(chain_ids), figsize=(6 * len(chain_ids), 6))
-
-        if len(chain_ids) == 1:
-            axes = [axes]
-
-        fig.suptitle('E2E Latency Distribution by Chain (Violin Plot)', fontsize=16, fontweight='bold')
-
-        for ax, chain_id in zip(axes, chain_ids):
-            chain_name = chain_names.get(chain_id, f'Chain {chain_id}')
-
-            # 각 시나리오의 데이터를 수집
-            data_to_plot = []
-            scenario_labels = []
-
-            for scenario in scenarios:
-                if scenario in self.results[chain_id]:
-                    latencies = self.results[chain_id][scenario]
-                    data_to_plot.append(latencies)
-                    scenario_labels.append(scenario.replace('scenario1_', ''))
-
-            # Violin plot
-            parts = ax.violinplot(data_to_plot, positions=np.arange(len(data_to_plot)),
-                                   showmeans=True, showmedians=True)
-
-            # 색상 적용
-            for pc in parts['bodies']:
-                pc.set_facecolor('#8dd3c7')
-                pc.set_alpha(0.7)
-
-            ax.set_xlabel('Scenario', fontweight='bold')
-            ax.set_ylabel('Latency (μs)', fontweight='bold')
-            ax.set_title(chain_name, fontweight='bold')
-            ax.set_xticks(np.arange(len(scenario_labels)))
-            ax.set_xticklabels(scenario_labels, rotation=45, ha='right')
-            ax.grid(axis='y', alpha=0.3)
-
-        plt.tight_layout()
-
-        # 저장
-        plot_path = os.path.join(self.output_dir, "chain_distribution_violin.png")
-        plt.savefig(plot_path, dpi=300, bbox_inches='tight')
-        print(f"✅ Violin 분포 그래프 저장: {plot_path}")
-        plt.close()
-
-        # Box plot으로도 저장
-        fig, axes = plt.subplots(1, len(chain_ids), figsize=(6 * len(chain_ids), 6))
-
-        if len(chain_ids) == 1:
-            axes = [axes]
-
-        fig.suptitle('E2E Latency Distribution by Chain (Box Plot)', fontsize=16, fontweight='bold')
-
-        for ax, chain_id in zip(axes, chain_ids):
-            chain_name = chain_names.get(chain_id, f'Chain {chain_id}')
-
-            # 각 시나리오의 데이터를 수집
-            data_to_plot = []
-            scenario_labels = []
-
-            for scenario in scenarios:
-                if scenario in self.results[chain_id]:
-                    latencies = self.results[chain_id][scenario]
-                    data_to_plot.append(latencies)
-                    scenario_labels.append(scenario.replace('scenario1_', ''))
-
-            # Box plot
-            bp = ax.boxplot(data_to_plot, labels=scenario_labels, patch_artist=True)
-
-            # 색상 적용
-            for patch in bp['boxes']:
-                patch.set_facecolor('#fee5d9')
-                patch.set_alpha(0.7)
-
-            ax.set_xlabel('Scenario', fontweight='bold')
-            ax.set_ylabel('Latency (μs)', fontweight='bold')
-            ax.set_title(chain_name, fontweight='bold')
-            plt.setp(ax.xaxis.get_majorticklabels(), rotation=45, ha='right')
-            ax.grid(axis='y', alpha=0.3)
-
-        plt.tight_layout()
-
-        # 저장
-        plot_path = os.path.join(self.output_dir, "chain_distribution_box.png")
-        plt.savefig(plot_path, dpi=300, bbox_inches='tight')
-        print(f"✅ Box 분포 그래프 저장: {plot_path}")
-        plt.close()
-
-    def plot_percentile_trend(self):
-        """시나리오별 percentile 추이 - percentile별 별도 그래프"""
-
-        scenarios = sorted(self.percentile_stats.keys())
-        chain_ids = sorted(set(cid for scenario_stats in self.percentile_stats.values()
-                              for cid in scenario_stats.keys()))
-
-        if not scenarios or not chain_ids:
-            return
-
-        chain_names = {
-            1: "LiDAR", 2: "CAN", 3: "SFM", 4: "Lane", 5: "Detection"
-        }
-
-        # 각 percentile별로 별도의 그래프 생성
-        percentiles_info = [
-            ('p99', 'P99', 'o'),
-            ('p99_9', 'P99.9', 's'),
-            ('max', 'Maximum', '^')
+        percentile_info = [
+            ('p99', 'P99th Percentile'),
+            ('p99_9', 'P99.9th Percentile'),
+            ('max', 'Maximum Latency')
         ]
+        colors_legend = ['#1f77b4', '#ff7f0e', '#d62728']  # Blue, Orange, Red
 
-        fig, axes = plt.subplots(len(percentiles_info), 1, figsize=(14, 4 * len(percentiles_info)))
-        fig.suptitle('Percentile Trend Across Scenarios by Chain', fontsize=16, fontweight='bold')
+        # 각 chain별로 별도 figure 생성
+        for chain_id in chain_ids:
+            chain_name = chain_names.get(chain_id, f'Chain {chain_id}')
 
-        for ax, (percentile_key, percentile_label, marker) in zip(axes, percentiles_info):
-            # 시나리오별 데이터 준비
-            x = np.arange(len(scenarios))
-            width = 0.15
+            fig, ax = plt.subplots(figsize=(10, 6))
 
-            for chain_idx, chain_id in enumerate(chain_ids):
+            # 각 percentile별 데이터 수집
+            all_data = []
+            labels = []
+
+            for percentile_key, percentile_label in percentile_info:
                 values = []
                 for scenario in scenarios:
                     if chain_id in self.percentile_stats[scenario]:
@@ -412,27 +308,30 @@ class ChainPercentileAnalyzer:
                             values.append(self.percentile_stats[scenario][chain_id]['max'])
                         else:
                             values.append(self.percentile_stats[scenario][chain_id][percentile_key])
-                    else:
-                        values.append(None)
+                all_data.append(values)
+                labels.append(percentile_label)
 
-                chain_name = chain_names.get(chain_id, f'Chain {chain_id}')
-                ax.plot(x, values, marker=marker, label=chain_name, linewidth=2.5, markersize=8)
+            # Histogram 생성
+            bins = np.linspace(min(min(data) for data in all_data) * 0.95,
+                              max(max(data) for data in all_data) * 1.05, 15)
 
-            ax.set_xlabel('Scenario', fontweight='bold')
-            ax.set_ylabel('Latency (μs)', fontweight='bold')
-            ax.set_title(f'{percentile_label} - Trend by Chain', fontweight='bold')
-            ax.set_xticks(x)
-            ax.set_xticklabels(scenarios, rotation=45, ha='right')
-            ax.legend(fontsize=11, loc='best')
-            ax.grid(alpha=0.3)
+            for data, label, color in zip(all_data, labels, colors_legend):
+                ax.hist(data, bins=bins, label=label, alpha=0.6, color=color, edgecolor='black')
 
-        plt.tight_layout()
+            ax.set_xlabel('Latency (ms)', fontweight='bold', fontsize=12)
+            ax.set_ylabel('Frequency', fontweight='bold', fontsize=12)
+            ax.set_title(f'{chain_name} - E2E Latency Distribution', fontweight='bold', fontsize=14)
+            ax.legend(fontsize=11)
+            ax.grid(axis='y', alpha=0.3)
 
-        # 저장
-        plot_path = os.path.join(self.output_dir, "percentile_trend.png")
-        plt.savefig(plot_path, dpi=300, bbox_inches='tight')
-        print(f"✅ Percentile 추이 그래프 저장: {plot_path}")
-        plt.close()
+            plt.tight_layout()
+
+            # 저장
+            plot_path = os.path.join(self.output_dir, f"histogram_chain_{chain_id}.png")
+            plt.savefig(plot_path, dpi=300, bbox_inches='tight')
+            print(f"✅ Chain {chain_id} Histogram 저장: {plot_path}")
+            plt.close()
+
 
     def generate_summary_report(self):
         """종합 요약 리포트"""
@@ -470,12 +369,12 @@ class ChainPercentileAnalyzer:
                         stats = self.percentile_stats[scenario][chain_id]
                         f.write(f"Scenario: {scenario}\n")
                         f.write(f"  Samples: {stats['count']}\n")
-                        f.write(f"  Mean: {stats['mean']:.2f}μs ± {stats['std']:.2f}μs\n")
-                        f.write(f"  Range: {stats['min']:.2f}μs ~ {stats['max']:.2f}μs\n")
-                        f.write(f"  P50:   {stats['p50']:.2f}μs\n")
-                        f.write(f"  P95:   {stats['p95']:.2f}μs\n")
-                        f.write(f"  P99:   {stats['p99']:.2f}μs\n")
-                        f.write(f"  P99.9: {stats['p99_9']:.2f}μs\n\n")
+                        f.write(f"  Mean: {stats['mean']:.2f}ms ± {stats['std']:.2f}ms\n")
+                        f.write(f"  Range: {stats['min']:.2f}ms ~ {stats['max']:.2f}ms\n")
+                        f.write(f"  P50:   {stats['p50']:.2f}ms\n")
+                        f.write(f"  P95:   {stats['p95']:.2f}ms\n")
+                        f.write(f"  P99:   {stats['p99']:.2f}ms\n")
+                        f.write(f"  P99.9: {stats['p99_9']:.2f}ms\n\n")
 
         print(f"✅ 분석 리포트 저장: {report_path}")
 
@@ -511,9 +410,8 @@ class ChainPercentileAnalyzer:
         print("=" * 70)
 
         self.export_percentile_csv()
-        self.plot_percentile_comparison()
-        self.plot_distribution_by_chain()
-        self.plot_percentile_trend()
+        self.plot_boxplot_by_chain()
+        self.plot_distribution_histogram_by_chain()
         self.generate_summary_report()
 
         print(f"\n✅ 분석 완료! ({analyzed_count}개 시나리오 분석)")

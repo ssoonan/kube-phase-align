@@ -32,7 +32,7 @@ NAMESPACE="rtacc"
 # Default values
 SCENARIOS=""
 NUM_RUNS=10
-EXEC_TIME=30
+EXEC_TIME=60
 
 # Core assignments
 declare -A CORE_ASSIGNMENTS=(
