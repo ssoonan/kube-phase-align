@@ -67,4 +67,19 @@ private:
      * @return Period in nanoseconds
      */
     uint64_t periodToNanoseconds(int period_ms) const;
+
+    /**
+     * @brief Query phase daemon for next activation time
+     *
+     * Communicates with phase daemon via UDS to get the calculated next
+     * activation time based on hyperperiod and phase offset.
+     *
+     * @param task_name Task name to query
+     * @param out_tv_sec Output: absolute time seconds component
+     * @param out_tv_nsec Output: absolute time nanoseconds component
+     * @return true if query successful and returned status=0, false otherwise
+     */
+    bool queryPhaseDaemon(const char* task_name,
+                         uint64_t* out_tv_sec,
+                         uint64_t* out_tv_nsec);
 };

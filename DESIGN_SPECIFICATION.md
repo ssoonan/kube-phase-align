@@ -793,6 +793,254 @@ Output (2048 bytes):
 
 ---
 
-**문서 버전**: 1.0
-**최종 수정일**: 2025-01-31
-**상태**: 최종 확정
+## 13. Phase Daemon Integration (v6.0)
+
+### 13.1 개요
+
+Phase Controller로부터 계산된 최적 phase offset을 UDS(Unix Domain Socket)를 통해 동적으로 수신하여 정확한 첫 activation 시점을 결정합니다. 이를 통해 K8s 환경에서도 hyperperiod 기반 phase 동기화를 구현할 수 있습니다.
+
+### 13.2 아키텍처
+
+```
+┌─────────────────────┐
+│  Phase Controller   │ (Kubebuilder CRD + Controller)
+│  (별도 프로세스)     │
+│                     │
+│ - CRD 파싱          │
+│ - DAG 구성          │
+│ - Phase 계산        │
+│ - ConfigMap 업데이트 │
+└──────────┬──────────┘
+           │
+    ┌──────┴──────┐
+    │ ConfigMap   │ (phase 오프셋 저장)
+    │             │
+    │ task_name → │
+    │ phase_us    │
+    └──────┬──────┘
+           │
+    ┌──────v──────────────┐
+    │ Phase Daemon        │ (DaemonSet, 각 노드)
+    │                     │
+    │ - ConfigMap 감시    │
+    │ - Phase offset 로드 │
+    │ - UDS 요청 응답     │
+    └──────┬──────────────┘
+           │
+      UDS Port 9999
+    /dev/shm/phase-daemon.sock
+           │
+    ┌──────v──────────────┐
+    │ Task Pod            │
+    │ (Detection, etc)    │
+    │                     │
+    │ FIFOScheduler       │
+    │ - Daemon 쿼리       │
+    │ - T0 계산           │
+    │ - Activation 동기화 │
+    └─────────────────────┘
+```
+
+### 13.3 Protocol (UDS)
+
+#### Request (32 bytes)
+
+```cpp
+#pragma pack(push, 1)
+struct PhaseDaemonRequest {
+    char task_name[32];  // Task 이름 (null-terminated)
+};
+#pragma pack(pop)
+```
+
+#### Response (24 bytes)
+
+```cpp
+#pragma pack(push, 1)
+struct PhaseDaemonResponse {
+    uint64_t tv_sec;    // 절대 시간 (seconds)
+    uint64_t tv_nsec;   // 절대 시간 (nanoseconds, 0-999999999)
+    int32_t status;     // 0=success, -1=error
+    uint32_t reserved;  // alignment padding
+};
+#pragma pack(pop)
+```
+
+### 13.4 Phase 계산 (Daemon Side)
+
+#### 계산식
+
+```
+1. 다음 hyperperiod 경계:
+   base_time_us = (⌊now_us / hyperperiod_us⌋ + 1) × hyperperiod_us
+
+2. Phase offset 추가:
+   candidate_time_us = base_time_us + phase_offset_us
+
+3. 더 빠른 시작 시점 (현재 이후 가장 가까운 주기):
+   k = ⌈(candidate_time_us - now_us) / period_us⌉
+   next_activation_us = candidate_time_us - k × period_us
+
+4. us → sec/nsec 분리:
+   tv_sec = next_activation_us / 1,000,000
+   tv_nsec = (next_activation_us % 1,000,000) × 1,000
+```
+
+#### 계산 예시
+
+```
+현재 상황:
+- now = 1,500,000 us
+- hyperperiod = 6,600,000 us
+- period = 200,000 us
+- phase_offset = 42,000 us
+
+Step 1: 다음 hyperperiod 경계
+base_time = (⌊1,500,000 / 6,600,000⌋ + 1) × 6,600,000 = 6,600,000 us
+
+Step 2: Phase offset 추가
+candidate = 6,600,000 + 42,000 = 6,642,000 us
+
+Step 3: 더 빠른 시작 시점
+k = ⌈(6,642,000 - 1,500,000) / 200,000⌉ = 26
+next_activation = 6,642,000 - 26 × 200,000 = 1,442,000 us
+
+Step 4: sec/nsec 분리
+tv_sec = 1,442,000 / 1,000,000 = 1
+tv_nsec = 442,000 × 1,000 = 442,000,000
+```
+
+### 13.5 FIFOScheduler 수정
+
+#### FIFOScheduler.h (Private 메서드 추가)
+
+```cpp
+private:
+    /**
+     * @brief Query phase daemon for next activation time
+     * @param task_name Task name to query
+     * @param out_tv_sec Output: seconds
+     * @param out_tv_nsec Output: nanoseconds
+     * @return true if query successful, false otherwise
+     */
+    bool queryPhaseDaemon(const char* task_name,
+                         uint64_t* out_tv_sec,
+                         uint64_t* out_tv_nsec);
+```
+
+#### FIFOScheduler.cpp (구현)
+
+**Protocol 구조체**:
+```cpp
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <thread>
+#include <chrono>
+
+#pragma pack(push, 1)
+struct PhaseDaemonRequest {
+    char task_name[32];
+};
+
+struct PhaseDaemonResponse {
+    uint64_t tv_sec;
+    uint64_t tv_nsec;
+    int32_t status;
+    uint32_t reserved;
+};
+#pragma pack(pop)
+```
+
+**queryPhaseDaemon() 메서드**:
+1. Socket 생성 (AF_UNIX, SOCK_STREAM)
+2. Daemon 연결 (3회 retry, 100ms 간격)
+3. Request 전송 (task_name)
+4. Response 수신 (sec, nsec, status)
+5. 결과 검증 후 반환
+
+**waitNextCycle() 수정**:
+1. `USE_PHASE_DAEMON` 환경변수 확인
+2. Daemon 쿼리 시도 (`TASK_NAME` 사용)
+3. 성공: Response의 sec/nsec 직접 timespec에 대입
+4. 실패: ERROR_LOG 출력 후 false 반환 (프로세스 종료)
+5. Daemon 미사용: `OFFSET_FOR_PHASE_MS` 환경변수로 fallback
+
+### 13.6 환경변수
+
+#### Global 설정 (ConfigMap)
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: global-config
+  namespace: default
+data:
+  ARCH: "aadp"
+  LOGGER_IP: "logger-service"
+  HYPER_PERIOD_MS: "6600"
+  USE_PHASE_DAEMON: "1"
+  PHASE_DAEMON_SOCKET: "/dev/shm/phase-daemon.sock"
+  OFFSET_FOR_PHASE_MS: "0.0"
+```
+
+#### Task-specific 설정 (Pod)
+
+```yaml
+env:
+- name: TASK_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.labels['app']
+```
+
+#### 로컬 실행
+
+**Phase Daemon 사용**:
+```bash
+USE_PHASE_DAEMON=1 TASK_NAME=detection PHASE_DAEMON_SOCKET=/dev/shm/phase-daemon.sock \
+  ./build/task-runner config/tasks/detection.yaml
+```
+
+**Phase Daemon 미사용**:
+```bash
+OFFSET_FOR_PHASE_MS=100.5 ./build/task-runner config/tasks/detection.yaml
+```
+
+### 13.7 단위 통일
+
+| 항목 | 단위 |
+|------|------|
+| Task period | ms |
+| Phase offset | us |
+| Absolute time (tv_sec) | seconds |
+| Absolute time (tv_nsec) | nanoseconds |
+| Hyperperiod | ms |
+
+### 13.8 에러 처리
+
+| 상황 | 처리 | 로깅 |
+|------|------|------|
+| Daemon 연결 실패 (3회) | 프로세스 종료 | ERROR |
+| Daemon 에러 응답 | 프로세스 종료 | ERROR |
+| USE_PHASE_DAEMON=0 | 환경변수 offset | DEBUG |
+
+### 13.9 Retry 로직
+
+- 3회 재시도
+- 100ms 간격
+- 목적: DaemonSet 초기화 지연 대응
+
+### 13.10 파일 변경 범위
+
+| 파일 | 변경 내용 |
+|------|----------|
+| `src/schedulers/FIFOScheduler.h` | `queryPhaseDaemon()` 선언 |
+| `src/schedulers/FIFOScheduler.cpp` | 구현 + 수정 |
+
+---
+
+**문서 버전**: 1.1
+**최종 수정일**: 2025-11-12
+**상태**: Phase Daemon Integration 설계 완료, 구현 대기
