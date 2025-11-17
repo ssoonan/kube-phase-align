@@ -8,13 +8,15 @@ data:
   # Phase Offset Entries (microseconds)
   # ============================================
   # 하이퍼피리어드 경계로부터의 상대 시간 오프셋
-  detection: "42000"
-  lidar-grabber: "35000"
-  localization: "28000"
-  ekf: "20000"
-  sfm: "15000"
-  lane: "10000"
-  planner: "0"
+  lidar.phase-grabber: "35000"
+  localization.phase: "28000"
+  ekf.phase: "20000"
+  canbus.phase: "20000"
+  detection.phase: "42000"
+  sfm.phase: "15000"
+  lane.phase: "10000"
+  planner.phase: "0"
+  dasm.phase: "20000"
 
   # ============================================
   # Period Entries (milliseconds)
@@ -24,9 +26,11 @@ data:
   lidar-grabber.period: "33"
   localization.period: "33"
   ekf.period: "33"
+  canbus.period: "10"
   sfm.period: "100"
   lane.period: "100"
   planner.period: "15"
+  dasm.period: "5"
 
   # ============================================
   # Hyperperiod Entries (milliseconds) [v2.0]
@@ -35,24 +39,26 @@ data:
   # Phase Daemon이 T0를 계산할 때 필요
 
   # Chain 1: LiDAR Grabber → Localization → EKF → Planner
-  # 모든 task이 동일한 hyperperiod (6600ms)
-  lidar-grabber.hyperperiod: "6600"
-  localization.hyperperiod: "6600"
-  ekf.hyperperiod: "6600"
+  lidar-grabber.hyperperiod: "13200"
+  localization.hyperperiod: "13200"
+  ekf.hyperperiod: "13200"
+  # Chain 2: Canbus → Localization → EKF → Planner
+  canbus.hyperperiod: "1200"
 
   # Chain 3: SFM → Planner
-  sfm.hyperperiod: "6600"
+  sfm.hyperperiod: "165"
 
   # Chain 4: Lane Detection → Planner
-  lane.hyperperiod: "6600"
+  lane.hyperperiod: "330"
 
   # Chain 5: Detection → Planner
-  detection.hyperperiod: "6600"
+  detection.hyperperiod: "600"
 
   # Planner: Multiple chains의 SINK
   # 여러 chain의 task들의 데이터를 수신하므로
-  # 가장 긴 hyperperiod 사용 (또는 phase controller가 결정)
-  planner.hyperperiod: "6600"
+  # TODO: 가장 긴 hyperperiod 사용 (또는 phase controller가 결정)
+  planner.hyperperiod: "13200"
+  dasm.hyperperiod: "13200"
 
 # ============================================
 # 설명

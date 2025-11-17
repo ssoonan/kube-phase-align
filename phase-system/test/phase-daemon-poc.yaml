@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: phase-daemon-poc
+spec:
+  serviceAccountName: phase-daemon
+  containers:
+  - name: daemon
+    image: phase-daemon:poc
+    imagePullPolicy: IfNotPresent
+
+    env:
+    - name: KUBECONFIG
+      value: /root/.kube/config
+
+    volumeMounts:
+    - name: kube-config
+      mountPath: /root/.kube
+      readOnly: true
+    - name: shm
+      mountPath: /dev/shm
+  
+  volumes:
+  # 호스트의 kubeconfig 마운트
+  - name: kube-config
+    hostPath:
+      path: /etc/rancher/k3s
+  
+  # SharedMemory
+  - name: shm
+    emptyDir:
+      medium: Memory
+      sizeLimit: 1Gi
+  
+  # Pod이 node에 스케줄될 수 있도록
+  hostNetwork: true
+  hostPID: true
