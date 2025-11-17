@@ -1,0 +1,4 @@
+## Append samples of your project ##
+resources:
+- phase-system_v1_realtime.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples
