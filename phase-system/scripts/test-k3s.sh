@@ -16,10 +16,10 @@ echo ""
 echo "[1/5] Building Docker image..."
 docker build -f Dockerfile.daemon -t $IMAGE_NAME .
 
-# Step 2: K3s image import (using ctr)
+# Step 2: K3s image import (using ctr with pipe)
 echo ""
 echo "[2/5] Importing image to K3s..."
-sudo k3s ctr images import <(docker save $IMAGE_NAME)
+docker save $IMAGE_NAME | sudo k3s ctr images import -
 
 # Verify import
 echo "[2/5] Verifying imported image..."

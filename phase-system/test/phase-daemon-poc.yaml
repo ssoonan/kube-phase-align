@@ -8,30 +8,11 @@ spec:
   - name: daemon
     image: phase-daemon:poc
     imagePullPolicy: IfNotPresent
-
-    env:
-    - name: KUBECONFIG
-      value: /root/.kube/config
-
     volumeMounts:
-    - name: kube-config
-      mountPath: /root/.kube
-      readOnly: true
-    - name: shm
+    - name: dev-shm
       mountPath: /dev/shm
-  
   volumes:
-  # 호스트의 kubeconfig 마운트
-  - name: kube-config
+  - name: dev-shm
     hostPath:
-      path: /etc/rancher/k3s
-  
-  # SharedMemory
-  - name: shm
-    emptyDir:
-      medium: Memory
-      sizeLimit: 1Gi
-  
-  # Pod이 node에 스케줄될 수 있도록
-  hostNetwork: true
-  hostPID: true
+      path: /dev/shm
+      type: Directory

@@ -1,6 +1,7 @@
 #include "schedulers/FIFOScheduler.h"
 #include "core/DebugLog.h"
 #include <iostream>
+#include <iomanip>
 #include <cstring>
 #include <cerrno>
 #include <cstdlib>
@@ -47,19 +48,18 @@ bool FIFOScheduler::waitNextCycle(double offset_ms) {
         bool use_phase_daemon = (use_phase_daemon_env != nullptr && std::string(use_phase_daemon_env) == "1");
 
         if (use_phase_daemon) {
-            // Query phase daemon for T0
-            const char* task_name_env = std::getenv("TASK_NAME");
-            if (!task_name_env) {
-                ERROR_LOG("[FIFOScheduler] USE_PHASE_DAEMON=1 but TASK_NAME environment variable not set");
+            // Query phase daemon for T0 using task name from config
+            if (config_.task_name.empty()) {
+                ERROR_LOG("[FIFOScheduler] USE_PHASE_DAEMON=1 but task_name is empty in config");
                 return false;
             }
 
             uint64_t tv_sec = 0;
             uint64_t tv_nsec = 0;
 
-            if (!queryPhaseDaemon(task_name_env, &tv_sec, &tv_nsec)) {
+            if (!queryPhaseDaemon(config_.task_name.c_str(), &tv_sec, &tv_nsec)) {
                 // Phase daemon query failed - terminate process
-                ERROR_LOG("[FIFOScheduler] Phase daemon query failed for task: " << task_name_env);
+                ERROR_LOG("[FIFOScheduler] Phase daemon query failed for task: %s", config_.task_name.c_str());
                 return false;
             }
 
@@ -69,7 +69,8 @@ bool FIFOScheduler::waitNextCycle(double offset_ms) {
 
             DEBUG_LOG_COUT << "[FIFOScheduler] T0 from phase daemon: "
                       << first_job_arrival_time_.tv_sec << "."
-                      << first_job_arrival_time_.tv_nsec / 1000000 << "ms" << std::endl;
+                      << std::setfill('0') << std::setw(3)
+                      << first_job_arrival_time_.tv_nsec / 1000000 << " sec" << std::endl;
         } else {
             // Use environment variable or parameter offset (fallback mode)
             double final_offset = (offset_ms != 0.0) ? offset_ms : config_.offset_for_phase_ms;
@@ -78,7 +79,8 @@ bool FIFOScheduler::waitNextCycle(double offset_ms) {
 
             DEBUG_LOG_COUT << "[FIFOScheduler] T0 from environment offset (USE_PHASE_DAEMON=0): "
                       << first_job_arrival_time_.tv_sec << "."
-                      << first_job_arrival_time_.tv_nsec / 1000000 << "ms" << std::endl;
+                      << std::setfill('0') << std::setw(3)
+                      << first_job_arrival_time_.tv_nsec / 1000000 << " sec" << std::endl;
         }
 
         // Sleep until T0 (absolute time)
@@ -282,16 +284,13 @@ bool FIFOScheduler::queryPhaseDaemon(const char* task_name,
 
             // Check response status
             if (response.status != 0) {
-                ERROR_LOG("[FIFOScheduler] Phase daemon returned error status: " << response.status);
+                ERROR_LOG("[FIFOScheduler] Phase daemon returned error status: %d", response.status);
                 return false;
             }
 
             // Success: assign output values
             *out_tv_sec = response.tv_sec;
             *out_tv_nsec = response.tv_nsec;
-
-            DEBUG_LOG_COUT << "[FIFOScheduler] Phase daemon response: T0 = "
-                      << response.tv_sec << "." << (response.tv_nsec / 1000000) << "ms" << std::endl;
 
             return true;
         }
@@ -304,6 +303,6 @@ bool FIFOScheduler::queryPhaseDaemon(const char* task_name,
     }
 
     // All retries exhausted
-    ERROR_LOG("[FIFOScheduler] Failed to query phase daemon after " << MAX_RETRIES << " attempts");
+    ERROR_LOG("[FIFOScheduler] Failed to query phase daemon after %d attempts", MAX_RETRIES);
     return false;
 }
