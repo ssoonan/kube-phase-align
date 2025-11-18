@@ -8,10 +8,10 @@ data:
   # Phase Offset Entries (microseconds)
   # ============================================
   # 하이퍼피리어드 경계로부터의 상대 시간 오프셋
-  lidar.phase-grabber: "35000"
-  localization.phase: "28000"
+  lidar-grabber.phase-grabber: "35000"
+  localization.phase: "0"
   ekf.phase: "20000"
-  canbus.phase: "20000"
+  canbus-polling.phase: "20000"
   detection.phase: "42000"
   sfm.phase: "15000"
   lane.phase: "10000"
@@ -23,10 +23,10 @@ data:
   # ============================================
   # 각 task의 실행 주기
   detection.period: "200"
-  lidar-grabber.period: "33"
-  localization.period: "33"
+  lidar-grabber-grabber.period: "33"
+  localization.period: "400"
   ekf.period: "33"
-  canbus.period: "10"
+  canbus-polling.period: "10"
   sfm.period: "100"
   lane.period: "100"
   planner.period: "15"
@@ -39,11 +39,11 @@ data:
   # Phase Daemon이 T0를 계산할 때 필요
 
   # Chain 1: LiDAR Grabber → Localization → EKF → Planner
-  lidar-grabber.hyperperiod: "13200"
+  lidar-grabber-grabber.hyperperiod: "13200"
   localization.hyperperiod: "13200"
   ekf.hyperperiod: "13200"
-  # Chain 2: Canbus → Localization → EKF → Planner
-  canbus.hyperperiod: "1200"
+  # Chain 2: Canbus-polling → Localization → EKF → Planner
+  canbus-polling.hyperperiod: "1200"
 
   # Chain 3: SFM → Planner
   sfm.hyperperiod: "165"

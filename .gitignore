@@ -11,3 +11,5 @@ venv
 # binary
 daemon
 test-client
+
+!daemon/
