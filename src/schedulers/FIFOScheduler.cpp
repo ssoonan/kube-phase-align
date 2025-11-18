@@ -230,7 +230,8 @@ bool FIFOScheduler::queryPhaseDaemon(const char* task_name,
 
     const int MAX_RETRIES = 3;
     const int RETRY_DELAY_MS = 100;
-    const char* daemon_socket = "/dev/shm/phase-daemon.sock";
+    // TODO: 이 부분도 환경변수 or config로 받을 수 있게 변경 필요
+    const char* daemon_socket = "/dev/shm/rtacc/phase-daemon.sock";
 
     for (int attempt = 0; attempt < MAX_RETRIES; attempt++) {
         {  // Block scope to allow goto without variable initialization issues

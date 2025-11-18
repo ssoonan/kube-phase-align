@@ -1,5 +1,6 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
+DAEMON_IMG ?= ghcr.io/snu-rtos/rtacc:daemon
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -122,6 +123,23 @@ docker-build: ## Build docker image with the manager.
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
+
+##@ Daemon
+
+.PHONY: daemon-build
+daemon-build: ## Build phase daemon binary.
+	go build -o bin/daemon cmd/daemon/main.go
+
+.PHONY: daemon-docker-build
+daemon-docker-build: ## Build docker image for phase daemon.
+	$(CONTAINER_TOOL) build -f Dockerfile.daemon -t ${DAEMON_IMG} .
+
+.PHONY: daemon-docker-push
+daemon-docker-push: ## Push docker image for phase daemon.
+	$(CONTAINER_TOOL) push ${DAEMON_IMG}
+
+.PHONY: daemon-docker-build-push
+daemon-docker-build-push: daemon-docker-build daemon-docker-push ## Build and push daemon docker image.
 
 # PLATFORMS defines the target platforms for the manager image be built to provide support to multiple
 # architectures. (i.e. make docker-buildx IMG=myregistry/mypoperator:0.0.1). To use this option you need to:

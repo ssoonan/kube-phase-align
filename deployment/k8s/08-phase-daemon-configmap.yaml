@@ -1,0 +1,86 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: phase-offsets
+  namespace: rtacc
+data:
+  # ============================================
+  # Phase Offset Entries (microseconds)
+  # ============================================
+  # 하이퍼피리어드 경계로부터의 상대 시간 오프셋
+  lidar-grabber.phase: "0"
+  localization.phase: "0"
+  ekf.phase: "0"
+  canbus-polling.phase: "0"
+  detection.phase: "0"
+  sfm.phase: "0"
+  lane.phase: "0"
+  planner.phase: "0"
+  dasm.phase: "0"
+
+  # ============================================
+  # Period Entries (milliseconds)
+  # ============================================
+  # 각 task의 실행 주기
+  detection.period: "200"
+  lidar-grabber.period: "33"
+  localization.period: "400"
+  ekf.period: "15"
+  canbus-polling.period: "10"
+  sfm.period: "33"
+  lane.period: "66"
+  planner.period: "15"
+  dasm.period: "5"
+
+  # ============================================
+  # Hyperperiod Entries (milliseconds) [v2.0]
+  # ============================================
+  # 각 task가 속한 chain의 하이퍼피리어드
+  # Phase Daemon이 T0를 계산할 때 필요
+
+  # Chain 1: LiDAR Grabber → Localization → EKF → Planner
+  lidar-grabber.hyperperiod: "13200"
+  localization.hyperperiod: "13200"
+  ekf.hyperperiod: "13200"
+
+  # Chain 2: Canbus-polling → Localization → EKF → Planner
+  canbus-polling.hyperperiod: "1200"
+
+  # Chain 3: SFM → Planner
+  sfm.hyperperiod: "165"
+
+  # Chain 4: Lane Detection → Planner
+  lane.hyperperiod: "330"
+
+  # Chain 5: Detection → Planner
+  detection.hyperperiod: "600"
+
+  # Planner: Multiple chains의 SINK
+  # 여러 chain의 task들의 데이터를 수신하므로
+  # 가장 긴 hyperperiod 사용
+  planner.hyperperiod: "13200"
+  dasm.hyperperiod: "13200"
+
+# ============================================
+# 설명
+# ============================================
+#
+# 이 ConfigMap은 Phase Controller가 생성하며,
+# Phase Daemon이 읽어서 메모리 캐시에 로드합니다.
+#
+# Phase Daemon의 T0 계산:
+# 1. task_name으로부터 phase offset, period, hyperperiod 조회
+# 2. calculateActivationTime(phaseOffsetUs, periodMs, hyperperiodMs) 호출
+# 3. 현재 시각 기반 다음 활성화 시점(T0) 계산
+#
+# 예시:
+# - detection task가 T0 요청
+# - Daemon이 (42000, 200, 600) 파라미터로 계산
+# - 결과: timespec 형태의 절대 시간 반환 (tv_sec, tv_nsec)
+#
+# 단위:
+# - phase offset: microseconds (us)
+# - period: milliseconds (ms)
+# - hyperperiod: milliseconds (ms)
+# - T0: seconds + nanoseconds (timespec 형태)
+#

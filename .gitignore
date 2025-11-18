@@ -2,6 +2,7 @@ build
 logs
 data
 scenario*
+past-data
 
 __pycache__
 *.pyc

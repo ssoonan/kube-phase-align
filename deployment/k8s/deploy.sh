@@ -6,12 +6,29 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NAMESPACE="rtacc"
+ENABLE_PHASE_DAEMON=false
+
+# Parse arguments
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --phase-daemon)
+            ENABLE_PHASE_DAEMON=true
+            shift
+            ;;
+        *)
+            echo "Unknown option: $1"
+            echo "Usage: $0 [--phase-daemon]"
+            exit 1
+            ;;
+    esac
+done
 
 echo "=========================================="
 echo "  rtacc Kubernetes Deployment"
 echo "=========================================="
 echo ""
 echo "PROJECT_ROOT: $PROJECT_ROOT"
+echo "Phase Daemon: $ENABLE_PHASE_DAEMON"
 echo ""
 
 # Check prerequisites
@@ -75,6 +92,27 @@ echo "Step 7: Creating logger service..."
 kubectl apply -f "$SCRIPT_DIR/04-logger-service.yaml"
 sleep 1
 
+# Step 7.5: Deploy Phase Daemon (if enabled)
+if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+    echo ""
+    echo "Step 7.5: Deploying Phase Daemon..."
+
+    echo "  Creating Phase Daemon RBAC..."
+    kubectl apply -f "$SCRIPT_DIR/07-phase-daemon-rbac.yaml"
+    sleep 1
+
+    echo "  Creating Phase Offsets ConfigMap..."
+    kubectl apply -f "$SCRIPT_DIR/08-phase-daemon-configmap.yaml"
+    sleep 1
+
+    echo "  Creating Phase Daemon DaemonSet..."
+    kubectl apply -f "$SCRIPT_DIR/09-phase-daemon-daemonset.yaml"
+    sleep 2
+
+    echo "  Waiting for Phase Daemon DaemonSet..."
+    kubectl rollout status daemonset/phase-daemon -n "$NAMESPACE" --timeout=60s || echo "[!] DaemonSet check skipped"
+fi
+
 # Step 8: Create logger deployment
 echo ""
 echo "Step 8: Creating logger deployment..."
@@ -125,6 +163,12 @@ kubectl get services -n "$NAMESPACE"
 echo ""
 echo "Deployments:"
 kubectl get deployments -n "$NAMESPACE"
+
+if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+    echo ""
+    echo "DaemonSets:"
+    kubectl get daemonsets -n "$NAMESPACE"
+fi
 
 echo ""
 echo "Pods:"
