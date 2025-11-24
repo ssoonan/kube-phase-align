@@ -1,0 +1,9 @@
+apiVersion: phase-system.snu-rtos/v1
+kind: Realtime
+metadata:
+  labels:
+    app.kubernetes.io/name: phase-system
+    app.kubernetes.io/managed-by: kustomize
+  name: realtime-sample
+spec:
+  # TODO(user): Add fields here

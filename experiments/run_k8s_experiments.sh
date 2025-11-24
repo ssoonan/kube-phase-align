@@ -33,6 +33,7 @@ NAMESPACE="rtacc"
 SCENARIOS=""
 NUM_RUNS=10
 EXEC_TIME=60
+ENABLE_PHASE_DAEMON=false
 
 # Core assignments
 declare -A CORE_ASSIGNMENTS=(
@@ -54,16 +55,17 @@ declare -A CORE_ASSIGNMENTS=(
 
 print_usage() {
     cat << EOF
-Usage: sudo $0 --scenario <scenarios> --nums <num_runs>
+Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--phase-daemon]
 
 Arguments:
   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
+  --phase-daemon          Enable Phase Daemon deployment (optional)
 
 Examples:
   sudo $0 --scenario 1 --nums 10
   sudo $0 --scenario 2 --nums 5
-  sudo $0 --scenario 1,2 --nums 20
+  sudo $0 --scenario 1,2 --nums 20 --phase-daemon
 
 Scenarios:
   1: Quick Deployment - Deploy all tasks once per run
@@ -102,6 +104,10 @@ while [[ $# -gt 0 ]]; do
             NUM_RUNS="$2"
             shift 2
             ;;
+        --phase-daemon)
+            ENABLE_PHASE_DAEMON=true
+            shift
+            ;;
         *)
             log_error "Unknown option: $1"
             print_usage
@@ -138,6 +144,14 @@ cleanup() {
 
     # Delete logger
     kubectl delete deployment logger -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+
+    # Delete phase-daemon (if deployed)
+    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+        log_info "Deleting Phase Daemon resources..."
+        kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+        kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+        kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
+    fi
 
     # Delete services
     kubectl delete service -n $NAMESPACE --all --ignore-not-found=true 2>/dev/null || true
@@ -196,6 +210,34 @@ setup_infrastructure() {
     sleep 1
 
     log_success "Infrastructure setup complete"
+}
+
+deploy_phase_daemon() {
+    log_info "Deploying Phase Daemon..."
+
+    # 1. Deploy RBAC (ServiceAccount + ClusterRole + ClusterRoleBinding)
+    log_info "Deploying Phase Daemon RBAC..."
+    kubectl apply -f "$K8S_DIR/07-phase-daemon-rbac.yaml"
+    sleep 1
+
+    # 2. Deploy ConfigMap
+    log_info "Deploying Phase Offsets ConfigMap..."
+    kubectl apply -f "$K8S_DIR/08-phase-daemon-configmap.yaml"
+    sleep 2
+
+    # 3. Deploy DaemonSet
+    log_info "Deploying Phase Daemon DaemonSet..."
+    kubectl apply -f "$K8S_DIR/09-phase-daemon-daemonset.yaml"
+    sleep 3
+
+    # 4. Wait for DaemonSet to be ready
+    log_info "Waiting for Phase Daemon DaemonSet to be ready..."
+    kubectl rollout status daemonset/phase-daemon -n $NAMESPACE --timeout=60s || {
+        log_warn "DaemonSet rollout status check failed, checking pod status..."
+        kubectl get pods -n $NAMESPACE -l app=phase-daemon
+    }
+
+    log_success "Phase Daemon deployed"
 }
 
 deploy_logger() {
@@ -336,6 +378,11 @@ run_scenario_1() {
     # Setup infrastructure (once at the beginning)
     setup_infrastructure
 
+    # Deploy phase-daemon if enabled (once at the beginning)
+    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+        deploy_phase_daemon
+    fi
+
     local success_count=0
     local failed_count=0
 
@@ -419,7 +466,7 @@ restart_k3s_cluster() {
 
     # Start service
     log_info "Starting K3s service..."
-    systemctl start k3s
+    sudo systemctl start k3s
 
     # Wait for K3s to be ready
     local max_wait=120
@@ -456,6 +503,11 @@ run_scenario_2() {
         setup_infrastructure
     else
         log_info "Infrastructure already exists, skipping setup..."
+    fi
+
+    # Deploy phase-daemon if enabled (in warmup)
+    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+        deploy_phase_daemon
     fi
 
     # Warmup: Deploy everything once
@@ -558,6 +610,7 @@ main() {
     log_info "Scenarios: $SCENARIOS"
     log_info "Runs per scenario: $NUM_RUNS"
     log_info "Execution time per run: ${EXEC_TIME}s"
+    log_info "Phase Daemon: $ENABLE_PHASE_DAEMON"
     log_info "Results directory: $EXPERIMENTS_DIR"
     log_info "========================================"
     echo ""
@@ -598,6 +651,15 @@ main() {
 
     delete_task_deployments
     kubectl delete deployment logger -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+
+    # Delete phase-daemon resources if enabled
+    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+        log_info "Cleaning up Phase Daemon resources..."
+        kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+        kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+        kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
+    fi
+
     kubectl delete configmap global-env -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
     kubectl delete pvc rtacc-config-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
     kubectl delete pvc rtacc-logs-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true

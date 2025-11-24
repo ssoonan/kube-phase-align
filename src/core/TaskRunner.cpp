@@ -95,6 +95,7 @@ bool TaskRunner::initialize(const std::string& task_config_path) {
 
     // Create scheduler
     SchedulingConfig sched_config;
+    sched_config.task_name = task_config_.name;  // Use task name from config
     sched_config.period_ms = task_config_.period_ms;
     sched_config.priority = 99;  // SCHED_FIFO priority
     sched_config.offset_for_phase_ms = getPhaseOffset();

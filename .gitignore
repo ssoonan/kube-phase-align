@@ -2,8 +2,15 @@ build
 logs
 data
 scenario*
+past-data
 
 __pycache__
 *.pyc
 
 venv
+
+# binary
+daemon
+test-client
+
+!daemon/

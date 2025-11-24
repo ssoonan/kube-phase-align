@@ -8,6 +8,7 @@
  * @brief Scheduling configuration parameters
  */
 struct SchedulingConfig {
+    std::string task_name;            // Task name (from config file)
     int period_ms;                    // Task period in milliseconds
     int priority;                     // SCHED_FIFO priority (1-99)
     double offset_for_phase_ms;       // Phase offset in milliseconds
@@ -16,7 +17,7 @@ struct SchedulingConfig {
     double runtime_ratio;             // DEADLINE runtime ratio (default 0.8)
 
     SchedulingConfig()
-        : period_ms(100), priority(99), offset_for_phase_ms(0.0),
+        : task_name(""), period_ms(100), priority(99), offset_for_phase_ms(0.0),
           hyper_period_ms(6600), sched_type("fifo"), runtime_ratio(0.8) {}
 };
 
