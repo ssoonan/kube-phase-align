@@ -1041,6 +1041,695 @@ OFFSET_FOR_PHASE_MS=100.5 ./build/task-runner config/tasks/detection.yaml
 
 ---
 
-**문서 버전**: 1.1
+## 14. Phase System Architecture (v7.0) - Kubebuilder Controller & DaemonSet
+
+### 14.1 개요
+
+Kubebuilder를 기반으로 한 **Phase Controller** (CRD + Reconciler)와 **Phase Daemon** (UDS 서버)을 구현하여 K8s 환경에서 최적화된 phase offset을 동적으로 계산하고 배포합니다.
+
+**프로젝트 경로**: `/task-runner/phase-system/`
+
+### 14.2 아키텍처
+
+```
+┌──────────────────────────────────────┐
+│   Phase Controller (Deployment)      │
+│   github.com/SNU-RTOS/RTACC          │
+│                                      │
+│ ├─ API: Realtime CRD (v1)           │
+│ ├─ Reconciler: RealtimeReconciler   │
+│ ├─ Logic: offset_calculator.go      │
+│ └─ Output: ConfigMap (phase-offsets)│
+└────────────┬─────────────────────────┘
+             │
+      ┌──────v──────────────┐
+      │  ConfigMap          │
+      │  phase-offsets      │
+      │                     │
+      │  task_name → us     │
+      │  detection → 42000  │
+      │  lidar → 35000      │
+      └──────┬──────────────┘
+             │
+      ┌──────v──────────────────────┐
+      │ Phase Daemon (DaemonSet)     │
+      │ cmd/daemon/main.go           │
+      │                              │
+      │ ├─ ConfigMap Watcher (Watch) │
+      │ ├─ Phase offset 메모리 로드  │
+      │ └─ UDS 서버                  │
+      │    /dev/shm/phase-daemon.sock│
+      └──────┬──────────────────────┘
+             │
+      ┌──────v──────────────────┐
+      │ Task Pod (Detection)    │
+      │                         │
+      │ FIFOScheduler           │
+      │ ├─ USE_PHASE_DAEMON=1   │
+      │ ├─ TASK_NAME=detection  │
+      │ └─ UDS Query            │
+      └─────────────────────────┘
+```
+
+### 14.3 Realtime CRD 정의
+
+#### 14.3.1 RealtimeSpec
+
+개별 task의 실시간 작업 특성을 정의합니다. Task config (YAML)에서의 정보와 유사하지만, Kubernetes 네이티브 방식으로 표현합니다.
+
+```go
+type RealtimeSpec struct {
+    // Task 이름 (e.g., "detection", "lidar-grabber")
+    // +kubebuilder:validation:Required
+    // +kubebuilder:validation:MinLength=1
+    // +kubebuilder:validation:MaxLength=63
+    TaskName string `json:"taskName"`
+
+    // Task 실행 주기 (milliseconds)
+    // +kubebuilder:validation:Required
+    // +kubebuilder:validation:Minimum=1
+    // +kubebuilder:validation:Maximum=10000
+    Period int32 `json:"period"`
+
+    // 선행 task 이름 배열 (의존성)
+    // +optional
+    Dependencies []string `json:"dependencies,omitempty"`
+
+    // Worst-Case Execution Time (milliseconds)
+    // +kubebuilder:validation:Required
+    // +kubebuilder:validation:Minimum=0.001
+    WCET float64 `json:"wcet"`
+
+    // Worst-Case Response Time (milliseconds, 선택사항)
+    // +optional
+    // +kubebuilder:validation:Minimum=0
+    WCRT *float64 `json:"wcrt,omitempty"`
+
+    // 우선순위 (선택사항)
+    // +optional
+    // +kubebuilder:validation:Minimum=1
+    // +kubebuilder:validation:Maximum=99
+    Priority *int32 `json:"priority,omitempty"`
+}
+```
+
+#### 14.3.2 RealtimeStatus
+
+계산된 phase offset과 상태 정보를 저장합니다.
+
+```go
+type RealtimeStatus struct {
+    // 현재 처리 단계
+    // "Pending" | "Calculating" | "Complete" | "Failed"
+    Phase string `json:"phase,omitempty"`
+
+    // 계산된 phase offset (microseconds)
+    PhaseOffsetMicros int64 `json:"phaseOffsetMicros,omitempty"`
+
+    // 마지막 계산 시간
+    LastCalculationTime *metav1.Time `json:"lastCalculationTime,omitempty"`
+
+    // 상태 조건
+    // +listType=map
+    // +listMapKey=type
+    // +optional
+    Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+```
+
+### 14.4 Controller 구현 (RealtimeReconciler)
+
+#### 14.4.1 Reconcile Flow
+
+```go
+func (r *RealtimeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    // 1. Realtime CRD 로드
+    var realtime phasesystemv1.Realtime
+    if err := r.Get(ctx, req.NamespacedName, &realtime); err != nil {
+        return ctrl.Result{}, err
+    }
+
+    // 2. 모든 Realtime CRD 수집 (DAG 구성)
+    var realtimeList phasesystemv1.RealtimeList
+    if err := r.List(ctx, &realtimeList); err != nil {
+        return ctrl.Result{}, err
+    }
+
+    // 3. TaskSpec 배열로 변환
+    tasks := convertToTaskSpecs(realtimeList.Items)
+
+    // 4. Phase offset 계산 (offset_calculator.go 로직)
+    calculator := &OptimalOffsetCalculator{}
+    offsets, err := calculator.CalculateOffsets(&TaskChainSpec{
+        Tasks: tasks,
+    })
+    if err != nil {
+        r.updateStatus(ctx, &realtime, "Failed", "Offset calculation failed")
+        return ctrl.Result{}, err
+    }
+
+    // 5. ConfigMap 생성/업데이트 (phase-offsets)
+    configMap := &corev1.ConfigMap{
+        ObjectMeta: metav1.ObjectMeta{
+            Name:      "phase-offsets",
+            Namespace: req.Namespace,
+        },
+        Data: convertOffsetsToConfigMap(offsets),
+    }
+    if err := r.createOrUpdate(ctx, configMap); err != nil {
+        return ctrl.Result{}, err
+    }
+
+    // 6. Status 업데이트
+    phaseOffsetUs := int64(offsets[realtime.Spec.TaskName])
+    r.updateStatus(ctx, &realtime, "Complete", "Phase offset calculated successfully")
+    realtime.Status.PhaseOffsetMicros = phaseOffsetUs
+    r.Status().Update(ctx, &realtime)
+
+    return ctrl.Result{}, nil
+}
+```
+
+#### 14.4.2 주요 메서드
+
+**TaskSpec 변환**:
+```go
+// Realtime CRD → TaskSpec 변환
+func convertToTaskSpecs(items []phasesystemv1.Realtime) []TaskSpec {
+    tasks := make([]TaskSpec, 0, len(items))
+    for _, item := range items {
+        task := TaskSpec{
+            Name:         item.Spec.TaskName,
+            Period:       int(item.Spec.Period),
+            WCET:         item.Spec.WCET,
+            Dependencies: item.Spec.Dependencies,
+        }
+        if item.Spec.WCRT != nil {
+            task.WCRT = *item.Spec.WCRT
+        }
+        if item.Spec.Priority != nil {
+            task.Priority = int(*item.Spec.Priority)
+        }
+        tasks = append(tasks, task)
+    }
+    return tasks
+}
+```
+
+**ConfigMap 변환**:
+```go
+// map[string]int → ConfigMap Data 변환
+func convertOffsetsToConfigMap(offsets map[string]int) map[string]string {
+    data := make(map[string]string)
+    for taskName, offsetUs := range offsets {
+        data[taskName] = fmt.Sprintf("%d", offsetUs)
+    }
+    return data
+}
+```
+
+**Status 업데이트**:
+```go
+func (r *RealtimeReconciler) updateStatus(ctx context.Context,
+    realtime *phasesystemv1.Realtime,
+    phase, reason string) {
+
+    realtime.Status.Phase = phase
+    now := metav1.Now()
+    realtime.Status.LastCalculationTime = &now
+
+    cond := metav1.Condition{
+        Type:               "OffsetCalculated",
+        Status:             metav1.ConditionTrue,
+        ObservedGeneration: realtime.Generation,
+        Reason:             reason,
+        Message:            reason,
+        LastTransitionTime: now,
+    }
+    meta.SetStatusCondition(&realtime.Status.Conditions, cond)
+    r.Status().Update(ctx, realtime)
+}
+```
+
+### 14.5 Phase Daemon 구현
+
+#### 14.5.1 구조
+
+```go
+type PhaseDaemon struct {
+    client       client.Client
+    config       *rest.Config
+    configMapNS  string
+
+    // In-memory cache
+    offsets      map[string]int     // task_name -> phase_offset_microseconds
+    periods      map[string]int     // task_name -> period_milliseconds
+    hyperperiods map[string]int     // task_name -> task's chain's hyperperiod_milliseconds
+
+    listener     net.Listener       // UDS 리스너
+    mu           sync.RWMutex
+}
+```
+
+**변경 이유:**
+- **offsets**: 각 task의 phase offset (microseconds)
+- **periods**: 각 task의 period (milliseconds)
+- **hyperperiods**: 각 task가 속한 chain의 hyperperiod (milliseconds)
+  - 같은 chain에 속한 task들은 동일한 hyperperiod 값 사용
+  - Planner처럼 여러 chain에 속하는 task는 가장 긴 hyperperiod 사용 (또는 phase controller가 결정)
+
+#### 14.5.2 초기화 및 ConfigMap Watch
+
+```go
+func (pd *PhaseDaemon) Start(ctx context.Context) error {
+    // 1. Kubernetes client 초기화
+    config, err := rest.InClusterConfig()
+    if err != nil {
+        return err
+    }
+    pd.client, err = client.New(config, client.Options{})
+    if err != nil {
+        return err
+    }
+
+    // 2. ConfigMap Watcher 시작 (별도 goroutine)
+    go pd.watchConfigMap(ctx)
+
+    // 3. UDS 서버 시작
+    return pd.startUDSServer()
+}
+
+func (pd *PhaseDaemon) watchConfigMap(ctx context.Context) {
+    // Kubernetes watch를 사용한 ConfigMap 감시
+    watch, err := pd.client.Watch(ctx, &corev1.ConfigMap{},
+        &client.ListOptions{
+            FieldSelector: fields.OneTermEqualSelector("metadata.name", "phase-offsets"),
+            Namespace:     pd.configMapNS,
+        })
+    if err != nil {
+        log.Printf("[Phase Daemon] Failed to watch ConfigMap: %v", err)
+        return
+    }
+
+    for event := range watch.ResultChan() {
+        if cm, ok := event.Object.(*corev1.ConfigMap); ok {
+            pd.updatePhaseOffsets(cm)
+        }
+    }
+}
+
+func (pd *PhaseDaemon) updatePhaseOffsets(cm *corev1.ConfigMap) {
+    pd.mu.Lock()
+    defer pd.mu.Unlock()
+
+    // ConfigMap의 모든 데이터를 메모리 캐시에 로드
+    offsets := make(map[string]int64)
+    for taskName, valueStr := range cm.Data {
+        value, _ := strconv.ParseInt(valueStr, 10, 64)
+        offsets[taskName] = value
+    }
+    pd.phaseOffsets = offsets
+    log.Printf("[Phase Daemon] Updated phase offsets: %v", offsets)
+}
+```
+
+#### 14.5.3 UDS 서버
+
+```go
+func (pd *PhaseDaemon) startUDSServer() error {
+    // Unix Domain Socket 리스너 생성
+    listener, err := net.ListenUnix("unix", &net.UnixAddr{
+        Name: "/dev/shm/phase-daemon.sock",
+        Net:  "unix",
+    })
+    if err != nil {
+        return fmt.Errorf("failed to listen on UDS: %v", err)
+    }
+    pd.listener = listener
+
+    // Accept loop
+    for {
+        conn, err := listener.AcceptUnix()
+        if err != nil {
+            log.Printf("[Phase Daemon] Accept error: %v", err)
+            continue
+        }
+
+        // 각 요청을 별도 goroutine에서 처리
+        go pd.handleClient(conn)
+    }
+}
+
+func (pd *PhaseDaemon) handleClient(conn *net.UnixConn) {
+    defer conn.Close()
+
+    // 1. Request 수신 (32 bytes)
+    buf := make([]byte, 32)
+    n, err := conn.Read(buf)
+    if err != nil || n != 32 {
+        log.Printf("[Phase Daemon] Failed to read request: %v", err)
+        return
+    }
+
+    // 2. Task name 추출
+    taskName := strings.TrimNull(string(buf[:32]))
+
+    // 3. Phase offset 조회 + T0 계산
+    tvSec, tvNsec, status := pd.calculateActivationTime(taskName)
+
+    // 4. Response 전송 (24 bytes)
+    response := struct {
+        TvSec    uint64
+        TvNsec   uint64
+        Status   int32
+        Reserved uint32
+    }{
+        TvSec:  tvSec,
+        TvNsec: tvNsec,
+        Status: status,
+    }
+
+    respBuf := (*[24]byte)(unsafe.Pointer(&response))[:]
+    conn.Write(respBuf)
+}
+
+func (d *PhaseDaemon) calculateActivationTime(phaseOffsetUs int, periodMs int, hyperperiodMs int) (uint64, uint64) {
+    // 현재 시각 (microseconds)
+    now := time.Now()
+    nowUs := int64(now.Unix())*1000000 + int64(now.Nanosecond())/1000
+
+    // Period와 Hyperperiod을 microseconds로 변환
+    periodUs := int64(periodMs) * 1000
+    hyperPeriodUs := int64(hyperperiodMs) * 1000
+
+    // 계산식:
+    // 1. base_time_us = (⌊now_us / hyperperiod_us⌋ + 1) × hyperperiod_us
+    hyperperiodBase := ((nowUs / hyperPeriodUs) + 1) * hyperPeriodUs
+
+    // 2. candidate_time_us = base_time_us + phase_offset_us
+    candidateTimeUs := hyperperiodBase + int64(phaseOffsetUs)
+
+    // 3. k를 계산하여 현재 이후의 가장 가까운 activation 시점 찾기
+    timeDiff := candidateTimeUs - nowUs
+    if timeDiff <= 0 {
+        // candidate가 과거면 주기를 더해서 미래로 이동
+        k := (nowUs - candidateTimeUs + periodUs) / periodUs
+        nextActivationUs := candidateTimeUs + k*periodUs
+        return uint64(nextActivationUs / 1000000), uint64((nextActivationUs % 1000000) * 1000)
+    }
+
+    // 4. next_activation_us 계산 (천장 함수 사용)
+    k := (timeDiff + periodUs - 1) / periodUs  // Ceiling division
+    nextActivationUs := candidateTimeUs - k*periodUs
+
+    // 5. microseconds → seconds/nanoseconds 분리
+    tvSec := uint64(nextActivationUs / 1000000)
+    tvNsec := uint64((nextActivationUs % 1000000) * 1000)
+
+    return tvSec, tvNsec
+}
+```
+
+### 14.6 ConfigMap 데이터 구조
+
+**각 task별로 다음 3가지 정보가 필요:**
+1. **Phase offset (microseconds)**: 하이퍼피리어드 경계로부터의 시간 오프셋
+2. **Period (milliseconds)**: Task의 실행 주기
+3. **Hyperperiod (milliseconds)**: Task가 속한 chain의 하이퍼피리어드
+
+**ConfigMap 형식 (v2.0)**:
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: phase-offsets
+  namespace: default
+data:
+  # Phase offset entries (microseconds) - Uses ".phase" suffix
+  detection.phase: "42000"
+  lidar-grabber.phase: "35000"
+  localization.phase: "28000"
+  ekf.phase: "20000"
+  sfm.phase: "15000"
+  lane.phase: "10000"
+  planner.phase: "0"
+
+  # Period entries (milliseconds) - Uses ".period" suffix
+  detection.period: "200"
+  lidar-grabber.period: "33"
+  localization.period: "33"
+  ekf.period: "33"
+  sfm.period: "100"
+  lane.period: "100"
+  planner.period: "15"
+
+  # Hyperperiod entries (milliseconds) - Uses ".hyperperiod" suffix
+  # Chain 1 (LiDAR chain): LiDAR → Localization → EKF → Planner
+  lidar-grabber.hyperperiod: "6600"
+  localization.hyperperiod: "6600"
+  ekf.hyperperiod: "6600"
+
+  # Chain 3 (SFM chain): SFM → Planner
+  sfm.hyperperiod: "6600"
+
+  # Chain 4 (Lane chain): Lane → Planner
+  lane.hyperperiod: "6600"
+
+  # Chain 5 (Detection chain): Detection → Planner
+  detection.hyperperiod: "6600"
+
+  # Planner: 여러 chain의 SINK (최대 하이퍼피리어드)
+  # 모든 chain이 6600ms이므로 planner도 6600ms
+  planner.hyperperiod: "6600"
+```
+
+**ConfigMap 구조 설명:**
+- **오프셋 엔트리**: `taskName.phase` → `phaseOffsetUs` (e.g., `detection.phase: "42000"`)
+- **주기 엔트리**: `taskName.period` → `periodMs` (e.g., `detection.period: "200"`)
+- **하이퍼피리어드 엔트리**: `taskName.hyperperiod` → `hyperperiodMs` (e.g., `detection.hyperperiod: "6600"`)
+
+**Phase Daemon 로딩 로직 (switch case)**:
+```go
+// ConfigMap에서 읽기
+for key, value := range configMap.Data {
+    var taskName string
+    var entryType string
+
+    // Determine entry type by suffix
+    if strings.HasSuffix(key, ".phase") {
+        entryType = "phase"
+        taskName = strings.TrimSuffix(key, ".phase")
+    } else if strings.HasSuffix(key, ".period") {
+        entryType = "period"
+        taskName = strings.TrimSuffix(key, ".period")
+    } else if strings.HasSuffix(key, ".hyperperiod") {
+        entryType = "hyperperiod"
+        taskName = strings.TrimSuffix(key, ".hyperperiod")
+    } else {
+        continue  // Skip unknown entries
+    }
+
+    // Parse and store value
+    intValue, err := strconv.Atoi(value)
+    if err != nil {
+        continue
+    }
+
+    switch entryType {
+    case "phase":
+        d.offsets[taskName] = intValue
+    case "period":
+        d.periods[taskName] = intValue
+    case "hyperperiod":
+        d.hyperperiods[taskName] = intValue
+    }
+}
+```
+
+### 14.7 Package 구조
+
+```
+phase-system/
+├── api/v1/
+│   ├── realtime_types.go           # CRD 정의
+│   ├── realtime_webhook.go         # Webhook (선택)
+│   └── groupversion_info.go
+├── cmd/
+│   ├── controller/
+│   │   └── main.go                 # Controller entry point
+│   └── daemon/
+│       └── main.go                 # Phase daemon entry point
+├── internal/controller/
+│   ├── realtime_controller.go      # Reconciler 구현
+│   └── suite_test.go
+├── pkg/
+│   ├── protocol/
+│   │   └── types.go                # UDS protocol (Request/Response)
+│   └── phase/
+│       ├── offset_calculator.go    # offset_calculator.go 임포트/적용
+│       └── daemon.go               # Daemon 로직
+├── config/
+│   ├── crd/
+│   ├── controller/
+│   ├── daemon/                     # DaemonSet manifest
+│   └── samples/
+├── Dockerfile.controller           # Controller 이미지
+├── Dockerfile.daemon               # Daemon 이미지
+├── Makefile                        # 멀티 바이너리 빌드
+└── go.mod / go.sum
+```
+
+### 14.8 Kubernetes 배포
+
+#### 14.8.1 ConfigMap (전역 설정)
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: global-config
+  namespace: default
+data:
+  ARCH: "aadp"
+  LOGGER_IP: "logger-service"
+  HYPER_PERIOD_MS: "6600"
+  USE_PHASE_DAEMON: "1"
+  PHASE_DAEMON_SOCKET: "/dev/shm/phase-daemon.sock"
+```
+
+#### 14.8.2 Phase Controller Deployment
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phase-controller
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: phase-controller
+  template:
+    metadata:
+      labels:
+        app: phase-controller
+    spec:
+      serviceAccountName: phase-controller
+      containers:
+      - name: phase-controller
+        image: phase-system:latest
+        args:
+        - phase-controller
+        env:
+        - name: KUBERNETES_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+```
+
+#### 14.8.3 Phase Daemon DaemonSet
+
+```yaml
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: phase-daemon
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: phase-daemon
+  template:
+    metadata:
+      labels:
+        app: phase-daemon
+    spec:
+      hostPID: true
+      containers:
+      - name: phase-daemon
+        image: phase-system:latest
+        args:
+        - phase-daemon
+        env:
+        - name: KUBERNETES_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+      volumes:
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 1Gi
+```
+
+#### 14.8.4 Task Pod (Detection 예시)
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: detection-task
+  labels:
+    app: detection
+spec:
+  containers:
+  - name: task-runner
+    image: task-runner:latest
+    command: ["./build/task-runner", "config/tasks/detection.yaml"]
+    envFrom:
+    - configMapRef:
+        name: global-config
+    env:
+    - name: TASK_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.labels['app']
+    - name: OFFSET_FOR_PHASE_MS
+      value: "0.0"
+    volumeMounts:
+    - name: config
+      mountPath: /app/config
+    - name: shm
+      mountPath: /dev/shm
+  volumes:
+  - name: config
+    configMap:
+      name: task-config
+  - name: shm
+    emptyDir:
+      medium: Memory
+      sizeLimit: 1Gi
+```
+
+### 14.9 구현 단계
+
+1. **Realtime CRD 정의** (`api/v1/realtime_types.go`)
+2. **offset_calculator.go 임포트** (기존 taskchain-scheduler에서)
+3. **RealtimeReconciler 구현** (`internal/controller/realtime_controller.go`)
+4. **Protocol 정의** (`pkg/protocol/types.go`)
+5. **Phase Daemon 구현** (`cmd/daemon/main.go`)
+6. **Kubernetes 매니페스트** (`config/daemon/`)
+7. **Dockerfile 및 Makefile**
+8. **통합 테스트** (Controller + Daemon + Task Client)
+
+### 14.10 주요 특징
+
+| 항목 | 설명 |
+|------|------|
+| **CRD** | Realtime (TaskName, Period, Dependencies, WCET, optional WCRT/Priority) |
+| **Reconcile** | 모든 CRD 수집 → DAG 구성 → offset 계산 → ConfigMap 업데이트 |
+| **ConfigMap** | `phase-offsets` (task_name → offset_us) |
+| **Daemon** | DaemonSet, 각 노드에 1개 배포 |
+| **Watch** | Kubernetes watch (ConfigMap 변경 감지) |
+| **Protocol** | UDS, Request 32B, Response 24B |
+| **T0 계산** | Daemon 내부에서 현재 시각 + phase offset으로 계산 |
+
+---
+
+**문서 버전**: 1.2
 **최종 수정일**: 2025-11-12
-**상태**: Phase Daemon Integration 설계 완료, 구현 대기
+**상태**: Phase Daemon Integration 설계 완료, phase-system 구현 대기

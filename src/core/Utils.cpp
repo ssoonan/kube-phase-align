@@ -16,7 +16,9 @@ namespace Utils {
 // Static cache for HardwareSpec to avoid repeated YAML parsing
 static std::map<std::string, HardwareSpec> g_hardware_spec_cache;
 
-// Assembly-based delay cycles (from original C implementation)
+// Architecture-specific cycle measurement code
+#if defined(__x86_64__) || defined(__amd64__)
+// Intel/AMD x86_64용 기준 코드
 static inline uint64_t standard_code(uint64_t acc) {
     asm volatile(
         "addq $1, %0\n\t""addq $1, %0\n\t""addq $1, %0\n\t""addq $1, %0\n\t"
@@ -29,6 +31,23 @@ static inline uint64_t standard_code(uint64_t acc) {
     );
     return acc;
 }
+#elif defined(__aarch64__)
+// ARM aarch64용 기준 코드
+static inline uint64_t standard_code(uint64_t acc) {
+    asm volatile(
+        "add %0, %0, #1\n\t""add %0, %0, #1\n\t""add %0, %0, #1\n\t""add %0, %0, #1\n\t"
+        "add %0, %0, #1\n\t""add %0, %0, #1\n\t""add %0, %0, #1\n\t""add %0, %0, #1\n\t"
+        "sub %0, %0, #1\n\t""sub %0, %0, #1\n\t""sub %0, %0, #1\n\t""sub %0, %0, #1\n\t"
+        "sub %0, %0, #1\n\t""sub %0, %0, #1\n\t""sub %0, %0, #1\n\t""sub %0, %0, #1\n\t"
+        : "+r"(acc)
+        :
+        :
+    );
+    return acc;
+}
+#else
+#error "Unsupported architecture. Only x86_64 and aarch64 are supported."
+#endif
 
 void delay_cycles(uint64_t cycles) {
     // Load hardware spec to get avg_cycles_per_loop

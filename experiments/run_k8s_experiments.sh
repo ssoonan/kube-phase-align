@@ -466,7 +466,7 @@ restart_k3s_cluster() {
 
     # Start service
     log_info "Starting K3s service..."
-    systemctl start k3s
+    sudo systemctl start k3s
 
     # Wait for K3s to be ready
     local max_wait=120
