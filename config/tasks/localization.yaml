@@ -20,7 +20,7 @@ runtime:
       type: "CPU"
       ticks:
         - arch: "aadp"
-          ticks: 16431488
+          ticks: 8396740
         - arch: "x86"
           ticks: 16431488
         - arch: "agx-orin"
@@ -29,7 +29,7 @@ runtime:
       type: "GPU"
       ticks:
         - arch: "aadp"
-          ticks: 186000000
+          ticks: 7254000
         - arch: "x86"
           ticks: 186000000
         - arch: "agx-orin"
@@ -38,7 +38,7 @@ runtime:
       type: "CPU"
       ticks:
         - arch: "aadp"
-          ticks: 12599994
+          ticks: 8171902
         - arch: "x86"
           ticks: 12599994
         - arch: "agx-orin"

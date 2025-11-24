@@ -16,7 +16,7 @@ runtime:
       type: "CPU"
       ticks:
         - arch: "aadp"
-          ticks: 2599996
+          ticks: 1747093
         - arch: "x86"
           ticks: 2599996
         - arch: "agx-orin"
