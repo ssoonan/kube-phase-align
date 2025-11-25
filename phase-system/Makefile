@@ -131,7 +131,7 @@ daemon-build: ## Build phase daemon binary.
 	go build -o bin/daemon cmd/daemon/main.go
 
 .PHONY: daemon-docker-build
-daemon-docker-build: ## Build docker image for phase daemon.
+daemon-docker-build: ## Build docker image for phase daemon (single platform).
 	$(CONTAINER_TOOL) build -f Dockerfile.daemon -t ${DAEMON_IMG} .
 
 .PHONY: daemon-docker-push
@@ -139,7 +139,15 @@ daemon-docker-push: ## Push docker image for phase daemon.
 	$(CONTAINER_TOOL) push ${DAEMON_IMG}
 
 .PHONY: daemon-docker-build-push
-daemon-docker-build-push: daemon-docker-build daemon-docker-push ## Build and push daemon docker image.
+daemon-docker-build-push: daemon-docker-build daemon-docker-push ## Build and push daemon docker image (single platform).
+
+DAEMON_PLATFORMS ?= linux/arm64,linux/amd64
+.PHONY: daemon-docker-buildx
+daemon-docker-buildx: ## Build and push daemon docker image for cross-platform support (amd64, arm64).
+	- $(CONTAINER_TOOL) buildx create --name phase-daemon-builder
+	$(CONTAINER_TOOL) buildx use phase-daemon-builder
+	- $(CONTAINER_TOOL) buildx build --push --platform=$(DAEMON_PLATFORMS) --tag ${DAEMON_IMG} -f Dockerfile.daemon .
+	- $(CONTAINER_TOOL) buildx rm phase-daemon-builder
 
 # PLATFORMS defines the target platforms for the manager image be built to provide support to multiple
 # architectures. (i.e. make docker-buildx IMG=myregistry/mypoperator:0.0.1). To use this option you need to:
