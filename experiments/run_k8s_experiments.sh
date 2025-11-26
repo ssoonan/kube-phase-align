@@ -195,8 +195,17 @@ setup_infrastructure() {
     kubectl apply -f "$K8S_DIR/02-config-pvc.yaml"
     sleep 1
 
-    # Create configmap
-    kubectl apply -f "$K8S_DIR/03-configmap.yaml"
+    # Create configmap with dynamic USE_PHASE_DAEMON value
+    local use_phase_daemon_value="0"
+    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+        use_phase_daemon_value="1"
+    fi
+
+    # Create temporary configmap with substituted value
+    local temp_configmap=$(mktemp)
+    sed "s/USE_PHASE_DAEMON: \"[01]\"/USE_PHASE_DAEMON: \"${use_phase_daemon_value}\"/" "$K8S_DIR/03-configmap.yaml" > "$temp_configmap"
+    kubectl apply -f "$temp_configmap"
+    rm "$temp_configmap"
     sleep 1
 
     # Create PVs and PVCs for logs

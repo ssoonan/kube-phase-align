@@ -14,6 +14,7 @@
 #   --no-logger     Disable async UDP logging (use file logging)
 #   --duration N    Run for N seconds then stop (default: run until Ctrl+C)
 #   --arch ARCH     Set architecture (default: x86)
+#   --pinning       Pin tasks to CPU cores (0,1,2,...) using cgroup v2
 #
 # Environment Variables:
 #   ARCH                    Architecture name (aadp|x86|agx-orin|rpi4)
@@ -44,6 +45,7 @@ HYPER_PERIOD_MS="${HYPER_PERIOD_MS:-6600}"
 # Runtime options
 DEBUG_MODE=0
 DURATION=0
+PINNING_MODE=0
 
 # Task list with their configs and phase offsets (ms)
 declare -A TASK_CONFIGS=(
@@ -77,6 +79,10 @@ while [[ $# -gt 0 ]]; do
             ARCH="$2"
             shift 2
             ;;
+        --pinning)
+            PINNING_MODE=1
+            shift
+            ;;
         -h|--help)
             grep "^#" "$0" | grep -v "#!/bin/bash" | sed 's/^# //'
             exit 0
@@ -97,6 +103,11 @@ echo "Architecture: $ARCH"
 echo "Log Path: $LOG_BASE_PATH"
 echo "Async Logging: $ENABLE_ASYNC_LOGGING"
 echo "Hyper Period: ${HYPER_PERIOD_MS}ms"
+if [ $PINNING_MODE -eq 1 ]; then
+    echo "CPU Pinning: Enabled (cgroup v2)"
+else
+    echo "CPU Pinning: Disabled"
+fi
 if [ $DURATION -gt 0 ]; then
     echo "Duration: ${DURATION}s"
 else
@@ -174,7 +185,106 @@ cleanup() {
     echo ""
     echo "Logs saved to: $LOG_BASE_PATH"
 
+    # Cleanup cgroups
+    cleanup_cgroups
+
     exit 0
+}
+
+# CPU pinning function using cgroup v2
+pin_task_to_cpu() {
+    local pid=$1
+    local cpu_core=$2
+    local task_name=$3
+
+    # Check if cgroup v2 is mounted
+    if [ ! -d "/sys/fs/cgroup" ]; then
+        echo "[WARNING] cgroup v2 not mounted at /sys/fs/cgroup (skipping pinning)"
+        return 0
+    fi
+
+    local cgroup_path="/sys/fs/cgroup/rtacc/${task_name}"
+
+    # Create parent cgroup if not exists
+    if [ ! -d "/sys/fs/cgroup/rtacc" ]; then
+        if ! mkdir -p "/sys/fs/cgroup/rtacc" 2>/dev/null; then
+            echo "[WARNING] Failed to create parent cgroup (may need root)"
+            return 0
+        fi
+
+        # Enable cpuset controller in parent cgroup
+        if [ -f "/sys/fs/cgroup/cgroup.subtree_control" ]; then
+            echo "+cpuset" > "/sys/fs/cgroup/cgroup.subtree_control" 2>/dev/null || true
+        fi
+        if [ -f "/sys/fs/cgroup/rtacc/cgroup.subtree_control" ]; then
+            echo "+cpuset" > "/sys/fs/cgroup/rtacc/cgroup.subtree_control" 2>/dev/null || true
+        fi
+    fi
+
+    # Create task-specific cgroup
+    if ! mkdir -p "$cgroup_path" 2>/dev/null; then
+        echo "[WARNING] Failed to create cgroup for $task_name"
+        return 0
+    fi
+
+    # Set cpuset.cpus (CPU core assignment)
+    if [ -f "$cgroup_path/cpuset.cpus" ]; then
+        if ! echo "$cpu_core" > "$cgroup_path/cpuset.cpus" 2>/dev/null; then
+            echo "[WARNING] Failed to set cpuset.cpus for $task_name"
+            rmdir "$cgroup_path" 2>/dev/null || true
+            return 0
+        fi
+    else
+        echo "[WARNING] cpuset.cpus not available in cgroup"
+        rmdir "$cgroup_path" 2>/dev/null || true
+        return 0
+    fi
+
+    # Set cpuset.mems (memory node assignment - use all available)
+    if [ -f "$cgroup_path/cpuset.mems" ]; then
+        # Copy parent's mems setting
+        local parent_mems=$(cat /sys/fs/cgroup/rtacc/cpuset.mems.effective 2>/dev/null || echo "0")
+        echo "$parent_mems" > "$cgroup_path/cpuset.mems" 2>/dev/null || echo "0" > "$cgroup_path/cpuset.mems" 2>/dev/null || true
+    fi
+
+    # Move process to cgroup
+    if [ -f "$cgroup_path/cgroup.procs" ]; then
+        if echo "$pid" > "$cgroup_path/cgroup.procs" 2>/dev/null; then
+            echo "[PINNED] $task_name (PID: $pid) to CPU core $cpu_core via cgroup v2"
+        else
+            echo "[WARNING] Failed to move $task_name to cgroup (continuing anyway)"
+            rmdir "$cgroup_path" 2>/dev/null || true
+        fi
+    else
+        echo "[WARNING] cgroup.procs not available"
+        rmdir "$cgroup_path" 2>/dev/null || true
+    fi
+
+    return 0
+}
+
+# Cleanup cgroups function
+cleanup_cgroups() {
+    if [ $PINNING_MODE -eq 1 ] && [ -d "/sys/fs/cgroup/rtacc" ]; then
+        echo "Cleaning up cgroups..."
+
+        # Remove task-specific cgroups
+        for task_name in "${!TASK_CONFIGS[@]}"; do
+            local cgroup_path="/sys/fs/cgroup/rtacc/${task_name}"
+            if [ -d "$cgroup_path" ]; then
+                # Kill any remaining processes in the cgroup
+                if [ -f "$cgroup_path/cgroup.procs" ]; then
+                    while read -r pid; do
+                        [ -n "$pid" ] && kill -9 "$pid" 2>/dev/null || true
+                    done < "$cgroup_path/cgroup.procs"
+                fi
+                rmdir "$cgroup_path" 2>/dev/null || true
+            fi
+        done
+
+        # Remove parent cgroup
+        rmdir "/sys/fs/cgroup/rtacc" 2>/dev/null || true
+    fi
 }
 
 # Set up signal handlers
@@ -208,6 +318,9 @@ fi
 echo "Launching tasks..."
 echo ""
 
+# Counter for CPU pinning
+CPU_CORE=1
+
 for task_name in "${!TASK_CONFIGS[@]}"; do
     IFS=':' read -r config_file offset <<< "${TASK_CONFIGS[$task_name]}"
     config_path="$CONFIG_DIR/$config_file"
@@ -235,6 +348,12 @@ for task_name in "${!TASK_CONFIGS[@]}"; do
     TASK_PIDS+=($TASK_PID)
 
     echo "[STARTED] $task_name (PID: $TASK_PID, offset: ${offset}ms)"
+
+    # Pin to CPU core if pinning is enabled
+    if [ $PINNING_MODE -eq 1 ]; then
+        pin_task_to_cpu "$TASK_PID" "$CPU_CORE" "$task_name"
+        : $((++CPU_CORE))
+    fi
 
     # Small delay to avoid race conditions
     sleep 0.1

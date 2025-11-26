@@ -6,11 +6,11 @@ metadata:
   labels:
     app: rtacc
 data:
-  ARCH: "x86"
+  ARCH: "aadp"
   LOGGER_IP: "logger-service"
   LOGGER_PORT: "9999"
   ENABLE_ASYNC_LOGGING: "1"
   HYPER_PERIOD_MS: "1"
   SHARED_MEMORY_BASE_PATH: "/dev/shm/rtacc"
   LOG_BASE_PATH: "/app/logs"
-  USE_PHASE_DAEMON: "1"
+  USE_PHASE_DAEMON: "0"

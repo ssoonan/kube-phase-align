@@ -28,6 +28,10 @@ class ContainerDataAnalyzer:
         """
         E2E response time 데이터를 로드합니다. (CSV 형식)
 
+        Warm-up 기간을 제외합니다:
+        - 첫 번째 arrival_time_us (같은 값)의 모든 레코드를 제외
+        - 다음 arrival_time_us부터의 데이터만 포함
+
         Args:
             filename (str): E2E response time 파일명 (예: 'e2e_chain_5.csv')
 
@@ -49,8 +53,18 @@ class ContainerDataAnalyzer:
             if 'task_name' in df.columns:
                 df['task_type'] = df['task_name']
 
-            # Filter out outliers > 1000ms (1,000,000 μs)
             original_count = len(df)
+            warmup_filtered = 0
+
+            # Warm-up 기간 제외: 첫 번째 arrival_time_us의 모든 레코드 제외
+            if 'arrival_time_us' in df.columns and len(df) > 0:
+                first_arrival = df['arrival_time_us'].iloc[0]
+                warmup_mask = df['arrival_time_us'] == first_arrival
+                warmup_filtered = warmup_mask.sum()
+                df = df[~warmup_mask].reset_index(drop=True)
+                print(f"⏭️  Warm-up 기간 제외: {warmup_filtered}개 샘플 (첫 번째 arrival_time_us 제외)")
+
+            # Filter out outliers > 1000ms (1,000,000 μs)
             filtered_count = 0
             if 'e2e_response_time_us' in df.columns:
                 outliers = df['e2e_response_time_us'] > 1000000
@@ -71,6 +85,9 @@ class ContainerDataAnalyzer:
         """
         개별 태스크 response time 데이터를 로드합니다. (CSV 형식)
 
+        Warm-up 기간을 제외합니다:
+        - 매 태스크당 첫 2개 실행 데이터를 제외 (3번째부터 포함)
+
         Args:
             filename (str): 개별 response time 파일명 (예: 'individual_task_detection.csv')
 
@@ -87,6 +104,19 @@ class ContainerDataAnalyzer:
             if 'task_name' in df.columns:
                 df['task_type'] = df['task_name']
 
+            original_count = len(df)
+            warmup_filtered = 0
+
+            # Warm-up 기간 제외: 태스크별로 처음 2개 레코드 제외 (3번째부터 포함)
+            if len(df) > 0:
+                # 각 task별로 인덱스를 재설정하여 처음 2개 제외
+                df['task_index'] = df.groupby('task_type').cumcount()
+                warmup_mask = df['task_index'] < 2
+                warmup_filtered = warmup_mask.sum()
+                df = df[~warmup_mask].reset_index(drop=True)
+                df = df.drop('task_index', axis=1)  # 임시 컬럼 제거
+                print(f"⏭️  Warm-up 기간 제외: {warmup_filtered}개 샘플 (태스크별 처음 2개 제외)")
+
             # 마이크로초를 밀리초로 변환
             if 'response_time_us' in df.columns:
                 df['response_time_ms'] = df['response_time_us'] / 1000
@@ -96,7 +126,7 @@ class ContainerDataAnalyzer:
                 df['end_time_ms'] = df['completion_time_us'] / 1000
                 df['end_time_us'] = df['completion_time_us']  # 호환성
 
-            print(f"✅ 개별 태스크 데이터 로드 완료: {len(df)}개 샘플")
+            print(f"✅ 개별 태스크 데이터 로드 완료: {len(df)}개 샘플 (원본: {original_count}개)")
             print(f"📋 컬럼: {list(df.columns)}")
             return df
 

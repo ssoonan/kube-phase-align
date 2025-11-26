@@ -8,6 +8,20 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NAMESPACE="rtacc"
 ENABLE_PHASE_DAEMON=false
 
+# Core assignments
+declare -A CORE_ASSIGNMENTS=(
+    [logger]="0"
+    [20-detection-deployment.yaml]="2"
+    [21-sfm-deployment.yaml]="3"
+    [22-lane-deployment.yaml]="4"
+    [23-lidar-grabber-deployment.yaml]="5"
+    [24-canbus-polling-deployment.yaml]="6"
+    [25-localization-deployment.yaml]="7"
+    [26-ekf-deployment.yaml]="8"
+    [27-planner-deployment.yaml]="9"
+    [28-dasm-deployment.yaml]="10"
+)
+
 # Parse arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -69,7 +83,18 @@ sleep 1
 # Step 4: Create ConfigMap with global env
 echo ""
 echo "Step 4: Creating ConfigMap with global environment..."
-kubectl apply -f "$SCRIPT_DIR/03-configmap.yaml"
+
+# Create configmap with dynamic USE_PHASE_DAEMON value
+use_phase_daemon_value="0"
+if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+    use_phase_daemon_value="1"
+fi
+
+# Create temporary configmap with substituted value
+temp_configmap=$(mktemp)
+sed "s/USE_PHASE_DAEMON: \"[01]\"/USE_PHASE_DAEMON: \"${use_phase_daemon_value}\"/" "$SCRIPT_DIR/03-configmap.yaml" > "$temp_configmap"
+kubectl apply -f "$temp_configmap"
+rm "$temp_configmap"
 sleep 1
 
 # Step 5: Create PV for logs
@@ -113,21 +138,55 @@ if [ "$ENABLE_PHASE_DAEMON" = true ]; then
     kubectl rollout status daemonset/phase-daemon -n "$NAMESPACE" --timeout=60s || echo "[!] DaemonSet check skipped"
 fi
 
-# Step 8: Create logger deployment
+# Step 8: Create logger deployment with core-id annotation
 echo ""
 echo "Step 8: Creating logger deployment..."
-kubectl apply -f "$SCRIPT_DIR/10-logger-deployment.yaml"
+
+# Add core-id annotation to logger deployment
+logger_core="${CORE_ASSIGNMENTS[logger]}"
+temp_logger_yaml=$(mktemp)
+sed '/^  template:$/,/^  [^ ]/ {
+    /^    metadata:$/ a\      annotations:\n        core-id: "'"$logger_core"'"
+}' "$SCRIPT_DIR/10-logger-deployment.yaml" > "$temp_logger_yaml"
+
+kubectl apply -f "$temp_logger_yaml"
+rm "$temp_logger_yaml"
 sleep 2
 
-# Step 9: Create all task deployments
+# Step 9: Create all task deployments with core-id annotations
 echo ""
 echo "Step 9: Creating task deployments..."
-for f in "$SCRIPT_DIR"/2{0,1,2,3,4,5,6,7,8}-*-deployment.yaml; do
-    if [ -f "$f" ]; then
-        echo "  Applying $(basename "$f")..."
-        kubectl apply -f "$f"
+
+# Create temporary combined YAML file
+combined_yaml=$(mktemp)
+> "$combined_yaml"  # Empty the file
+
+# Process all YAML files and combine them
+for yaml_file in "$SCRIPT_DIR"/2{0,1,2,3,4,5,6,7,8}-*-deployment.yaml; do
+    if [ -f "$yaml_file" ]; then
+        filename=$(basename "$yaml_file")
+        core="${CORE_ASSIGNMENTS[$filename]}"
+
+        echo "  Processing $filename with core $core..."
+
+        if [ -z "$core" ]; then
+            echo "    Warning: No core assignment for $filename, using default"
+            cat "$yaml_file" >> "$combined_yaml"
+        else
+            # Add core-id annotation to template.metadata using sed
+            sed '/^  template:$/,/^  [^ ]/ {
+                /^    metadata:$/ a\      annotations:\n        core-id: "'"$core"'"
+            }' "$yaml_file" >> "$combined_yaml"
+        fi
+        # Add YAML separator between documents
+        echo "---" >> "$combined_yaml"
     fi
 done
+
+# Apply all at once
+echo "  Applying all task deployments at once..."
+kubectl apply -f "$combined_yaml"
+rm "$combined_yaml"
 
 echo ""
 echo "=========================================="
