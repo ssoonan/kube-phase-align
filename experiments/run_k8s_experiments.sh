@@ -25,15 +25,19 @@ set -e
 # Base directory
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 K8S_DIR="$BASE_DIR/deployment/k8s"
-EXPERIMENTS_DIR="$BASE_DIR/experiments"
+EXPERIMENTS_BASE_DIR="$BASE_DIR/experiments"
 HOST_LOGS_DIR="$BASE_DIR/logs/k8s"
 NAMESPACE="rtacc"
+
+# Experiment-specific directory (will be set in main())
+EXPERIMENTS_DIR=""
 
 # Default values
 SCENARIOS=""
 NUM_RUNS=10
-EXEC_TIME=60
+EXEC_TIME=120
 ENABLE_PHASE_DAEMON=false
+IN_PHASE=false
 
 # Core assignments
 declare -A CORE_ASSIGNMENTS=(
@@ -55,17 +59,19 @@ declare -A CORE_ASSIGNMENTS=(
 
 print_usage() {
     cat << EOF
-Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--phase-daemon]
+Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--phase-daemon] [--in-phase]
 
 Arguments:
   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
   --phase-daemon          Enable Phase Daemon deployment (optional)
+  --in-phase              Set all phase offsets to 0 (for in-phase experiments) (optional)
 
 Examples:
   sudo $0 --scenario 1 --nums 10
   sudo $0 --scenario 2 --nums 5
   sudo $0 --scenario 1,2 --nums 20 --phase-daemon
+  sudo $0 --scenario 1 --nums 10 --phase-daemon --in-phase
 
 Scenarios:
   1: Quick Deployment - Deploy all tasks once per run
@@ -106,6 +112,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --phase-daemon)
             ENABLE_PHASE_DAEMON=true
+            shift
+            ;;
+        --in-phase)
+            IN_PHASE=true
             shift
             ;;
         *)
@@ -231,7 +241,24 @@ deploy_phase_daemon() {
 
     # 2. Deploy ConfigMap
     log_info "Deploying Phase Offsets ConfigMap..."
-    kubectl apply -f "$K8S_DIR/08-phase-daemon-configmap.yaml"
+
+    if [ "$IN_PHASE" = true ]; then
+        log_info "IN_PHASE mode enabled - Setting all phase offsets to 0..."
+
+        # Create temporary ConfigMap with all phase offsets set to 0
+        local temp_configmap=$(mktemp)
+        sed 's/^\([[:space:]]*[a-z-]*\.phase:[[:space:]]*\)"[0-9]*"/\1"0"/' \
+            "$K8S_DIR/08-phase-daemon-configmap.yaml" > "$temp_configmap"
+
+        kubectl apply -f "$temp_configmap"
+        rm "$temp_configmap"
+
+        log_success "Phase offsets set to 0 (in-phase mode)"
+    else
+        kubectl apply -f "$K8S_DIR/08-phase-daemon-configmap.yaml"
+        log_success "Phase offsets deployed with calculated values"
+    fi
+
     sleep 2
 
     # 3. Deploy DaemonSet
@@ -613,6 +640,21 @@ run_scenario_2() {
 # =========================================
 
 main() {
+    # Create experiment-specific directory with timestamp
+    local timestamp=$(date +"%Y%m%d_%H%M%S")
+    local experiment_name="experiment_${timestamp}"
+
+    # Add suffix based on options
+    if [ "$ENABLE_PHASE_DAEMON" = true ] && [ "$IN_PHASE" = true ]; then
+        experiment_name="${experiment_name}_phase-daemon_in-phase"
+    elif [ "$ENABLE_PHASE_DAEMON" = true ]; then
+        experiment_name="${experiment_name}_phase-daemon"
+    else
+        experiment_name="${experiment_name}_no-phase"
+    fi
+
+    EXPERIMENTS_DIR="$EXPERIMENTS_BASE_DIR/$experiment_name"
+
     log_info "========================================"
     log_info "K8s Experiment Runner"
     log_info "========================================"
@@ -620,6 +662,7 @@ main() {
     log_info "Runs per scenario: $NUM_RUNS"
     log_info "Execution time per run: ${EXEC_TIME}s"
     log_info "Phase Daemon: $ENABLE_PHASE_DAEMON"
+    log_info "In-Phase Mode: $IN_PHASE"
     log_info "Results directory: $EXPERIMENTS_DIR"
     log_info "========================================"
     echo ""
@@ -694,6 +737,12 @@ main() {
         log_info "... and more (total $(find "$EXPERIMENTS_DIR" -maxdepth 1 -type d -name "scenario*_run_*" | wc -l) runs)"
     fi
 
+    echo ""
+    log_info "========================================"
+    log_info "Experiment Summary"
+    log_info "========================================"
+    log_info "Experiment directory: $EXPERIMENTS_DIR"
+    log_info "Total scenario runs: $(find "$EXPERIMENTS_DIR" -maxdepth 1 -type d -name "scenario*_run_*" 2>/dev/null | wc -l)"
     echo ""
     log_success "Experiment execution completed"
 }

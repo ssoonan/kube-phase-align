@@ -8,14 +8,14 @@ data:
   # Phase Offset Entries (microseconds)
   # ============================================
   # 하이퍼피리어드 경계로부터의 상대 시간 오프셋
-  lidar-grabber.phase: "0"
-  localization.phase: "0"
-  ekf.phase: "0"
-  canbus-polling.phase: "0"
-  detection.phase: "0"
-  sfm.phase: "0"
-  lane.phase: "0"
-  planner.phase: "0"
+  lidar-grabber.phase: "31400"
+  localization.phase: "373900"
+  ekf.phase: "3600"
+  canbus-polling.phase: "2700"
+  detection.phase: "184500"
+  sfm.phase: "19500"
+  lane.phase: "51700"
+  planner.phase: "7000"
   dasm.phase: "0"
 
   # ============================================
