@@ -37,16 +37,16 @@ ENABLE_PHASE_DAEMON=false
 
 # Core assignments
 declare -A CORE_ASSIGNMENTS=(
-    ["logger"]="6"
-    ["20-detection-deployment.yaml"]="7"
-    ["21-sfm-deployment.yaml"]="8"
-    ["22-lane-deployment.yaml"]="9"
-    ["23-lidar-grabber-deployment.yaml"]="10"
-    ["24-canbus-polling-deployment.yaml"]="11"
-    ["25-localization-deployment.yaml"]="12"
-    ["26-ekf-deployment.yaml"]="13"
-    ["27-planner-deployment.yaml"]="14"
-    ["28-dasm-deployment.yaml"]="15"
+    ["logger"]="0"
+    ["20-detection-deployment.yaml"]="2"
+    ["21-sfm-deployment.yaml"]="3"
+    ["22-lane-deployment.yaml"]="4"
+    ["23-lidar-grabber-deployment.yaml"]="5"
+    ["24-canbus-polling-deployment.yaml"]="6"
+    ["25-localization-deployment.yaml"]="7"
+    ["26-ekf-deployment.yaml"]="8"
+    ["27-planner-deployment.yaml"]="9"
+    ["28-dasm-deployment.yaml"]="10"
 )
 
 # =========================================
