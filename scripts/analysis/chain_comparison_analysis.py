@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Chain별 Data-Age (E2E Latency) 시나리오 비교 스크립트
+Chain별 Data Age (E2E Latency) 시나리오 비교 스크립트
 
 사용법:
     python chain_comparison_analysis.py <exp1_dir> <exp2_dir> <exp3_dir>
@@ -36,7 +36,7 @@ plt.rcParams['axes.unicode_minus'] = False
 
 
 class ChainComparisonAnalyzer:
-    """Chain별 Data-Age 시나리오 비교 분석기"""
+    """Chain별 Data Age 시나리오 비교 분석기"""
 
     def __init__(self, exp_dirs, scenario_names, output_dir="data/chain_comparison"):
         """
@@ -165,7 +165,7 @@ class ChainComparisonAnalyzer:
 
     def calculate_y_axis_range(self, chain_id):
         """
-        Calculate unified y-axis range with ~5ms spacing
+        Calculate y-axis range with chain-specific tuning
 
         Args:
             chain_id: Chain ID
@@ -173,6 +173,18 @@ class ChainComparisonAnalyzer:
         Returns:
             (y_min, y_max, tick_spacing)
         """
+        # Chain별 설정
+        # chain_id -> (tick_spacing, num_ticks)
+        chain_config = {
+            1: (5.0, 6),  # 5ms spacing, 6 ticks
+            2: (5.0, 8),  # 5ms spacing, 8 ticks
+            3: (3.0, 5),  # 3ms spacing, 5 ticks
+            4: (3.0, 5),  # 3ms spacing, 5 ticks
+            5: (3.0, 5),  # 3ms spacing, 5 ticks
+        }
+
+        tick_spacing, target_num_ticks = chain_config.get(chain_id, (5.0, 6))
+
         # 모든 시나리오의 max 값 수집
         all_values = []
         for scenario_name in self.scenario_names:
@@ -180,20 +192,37 @@ class ChainComparisonAnalyzer:
                 all_values.extend(self.data[chain_id][scenario_name])
 
         if not all_values:
-            return 0, 100, 5.0
+            return 0, 100, tick_spacing
 
         # Global min/max 계산
         global_min = np.min(all_values)
         global_max = np.max(all_values)
 
-        # 5ms 단위로 반올림
-        tick_spacing = 5.0
+        # Tick spacing에 맞춰 범위 반올림
         y_min = np.floor(global_min / tick_spacing) * tick_spacing
         y_max = np.ceil(global_max / tick_spacing) * tick_spacing
 
-        # 최소 범위 보장 (20ms)
-        if y_max - y_min < 20:
-            y_max = y_min + 20
+        # 목표 칸 수에 맞춰 범위 조정
+        current_range = y_max - y_min
+        target_range = tick_spacing * target_num_ticks
+
+        if current_range < target_range:
+            # 범위가 부족하면 위쪽으로 확장
+            diff = target_range - current_range
+            y_max += diff
+        elif current_range > target_range:
+            # 범위가 넘치면 위쪽을 줄임
+            diff = current_range - target_range
+            y_max -= diff
+
+        # Chain별 미세 조정
+        if chain_id == 3:
+            # Chain 3: 아래로 2칸 추가, 위에서 1칸 삭제 (57~69 → 51~66)
+            y_min -= tick_spacing       # 1칸 아래로
+            y_max -= tick_spacing       # 1칸 위에서 삭제
+        elif chain_id in [4, 5]:
+            # Chain 4, 5: 제일 위 칸 삭제 (y_max를 한 칸 내림)
+            y_max -= tick_spacing
 
         return y_min, y_max, tick_spacing
 
@@ -243,17 +272,17 @@ class ChainComparisonAnalyzer:
         ax.set_ylim(y_min, y_max)
         ax.set_yticks(np.arange(y_min, y_max + tick_spacing, tick_spacing))
 
-        # Mean ± Std + Max 주석 추가
+        # Mean, Std, Max 주석 추가 (3줄)
         for i, (pos, data, stats) in enumerate(zip(positions, data_list, stats_list)):
             # 최대값 위에 텍스트 배치
             y_pos = np.max(data) + (y_max - y_min) * 0.02
-            text = f"μ={stats['mean']:.2f} ± {stats['std']:.2f}ms\nmax={stats['max']:.2f}ms"
+            text = f"μ={stats['mean']:.2f}ms\nσ={stats['std']:.2f}ms\nmax={stats['max']:.2f}ms"
             ax.text(pos, y_pos, text, ha='center', va='bottom', fontsize=9, fontweight='bold')
 
         # 레이블 및 제목
-        ax.set_ylabel('Data-Age (ms)', fontweight='bold', fontsize=12)
+        ax.set_ylabel('Maximum Data Age (ms)', fontweight='bold', fontsize=12)
         ax.set_xlabel('Scenario', fontweight='bold', fontsize=12)
-        ax.set_title(f'{chain_name} - Data-Age Comparison Across Scenarios',
+        ax.set_title(f'Chain {chain_id} - Data Age Comparison Across Scenarios',
                      fontweight='bold', fontsize=14)
         ax.grid(axis='y', alpha=0.3)
 
@@ -310,7 +339,7 @@ class ChainComparisonAnalyzer:
         Run complete analysis workflow
         """
         print("=" * 80)
-        print("🚀 Chain Data-Age Comparison Analysis")
+        print("🚀 Chain Data Age Comparison Analysis")
         print("=" * 80)
 
         # 1. 데이터 로드
@@ -368,7 +397,7 @@ def main():
         os.path.abspath(sys.argv[3]),  # optimized
     ]
 
-    scenario_names = ['Native-K3S', 'in-phase', 'optimized']
+    scenario_names = ['Native-K3S', 'In-phase', 'Proposed']
     output_dir = 'data/chain_comparison'
 
     # 디렉토리 존재 확인
