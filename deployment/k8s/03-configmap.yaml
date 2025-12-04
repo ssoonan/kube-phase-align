@@ -13,4 +13,4 @@ data:
   HYPER_PERIOD_MS: "1"
   SHARED_MEMORY_BASE_PATH: "/dev/shm/rtacc"
   LOG_BASE_PATH: "/app/logs"
-  USE_PHASE_DAEMON: "0"
+  USE_PHASE_DAEMON: "0"  # Phase alignment handled by NRI hook
