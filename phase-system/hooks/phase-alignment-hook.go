@@ -59,10 +59,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "[Phase Hook] ERROR: TASK_NAME environment variable not set\n")
 		os.Exit(1)
 	}
-	if taskName == "phase-daemon" {
-		fmt.Fprintf(os.Stderr, "[Phase Hook] DEBUG: Phase Daemon doesn't need to call itself\n")
-		os.Exit(1)
-	}
 
 	fmt.Printf("[Phase Hook] Starting phase alignment for task: %s\n", taskName)
 

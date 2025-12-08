@@ -3,6 +3,8 @@ kind: Deployment
 metadata:
   name: logger
   namespace: rtacc
+  annotations:
+    core-id: "0"
   labels:
     app: logger
 spec:

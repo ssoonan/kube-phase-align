@@ -15,6 +15,7 @@ go build -o 01-nri-phase-hook nri_phase_hook.go
 
 
 sudo mkdir -p /opt/nri/plugins
+sudo systemctl stop k3s
 sudo cp 01-nri-phase-hook /opt/nri/plugins/
 sudo systemctl restart k3s
 

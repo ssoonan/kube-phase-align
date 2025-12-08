@@ -68,11 +68,19 @@ func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandb
 		return nil, nil, nil
 	}
 
-	// Extract task name from pod name
-	// Use pod.Name (e.g., "detection", "lidar-grabber")
-	taskName := pod.Name
+	// Check if this is a task (not system daemon)
+	// Only inject hooks for pods with type=task label
+	podType := pod.Labels["type"]
+	if podType != "task" {
+		log.Printf("[PhaseHookPlugin] Skipping non-task pod (type=%s)\n", podType)
+		return nil, nil, nil
+	}
+
+	// Extract task name from 'app' label
+	// Use pod.Labels["app"] to get the actual task name (e.g., "detection", "lidar-grabber")
+	taskName := pod.Labels["app"]
 	if taskName == "" {
-		log.Printf("[PhaseHookPlugin] WARNING: Pod has no name, skipping hook injection\n")
+		log.Printf("[PhaseHookPlugin] WARNING: Pod has no 'app' label, skipping hook injection\n")
 		return nil, nil, nil
 	}
 

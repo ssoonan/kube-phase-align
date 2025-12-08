@@ -13,6 +13,7 @@ spec:
     metadata:
       labels:
         app: phase-daemon
+        type: system
     spec:
       serviceAccountName: phase-daemon
       hostNetwork: false
@@ -26,6 +27,8 @@ spec:
         volumeMounts:
         - name: shm
           mountPath: /dev/shm/rtacc
+        - name: phase-hook
+          mountPath: /opt/nri/
         securityContext:
           privileged: false
           capabilities:
@@ -36,4 +39,8 @@ spec:
       - name: shm
         hostPath:
           path: /dev/shm/rtacc
+          type: DirectoryOrCreate
+      - name: phase-hook
+        hostPath:
+          path: /opt/nri/
           type: DirectoryOrCreate

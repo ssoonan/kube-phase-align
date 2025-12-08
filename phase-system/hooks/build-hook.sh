@@ -15,11 +15,7 @@ CGO_ENABLED=0 go build -o phase-alignment-hook \
     -ldflags="-s -w" \
     phase-alignment-hook.go
 
-echo "Build complete: $(pwd)/phase-alignment-hook"
-ls -lh phase-alignment-hook
-
-echo ""
-echo "To deploy:"
-echo "  sudo mkdir -p /opt/nri/hooks"
-echo "  sudo cp phase-alignment-hook /opt/nri/hooks/"
-echo "  sudo chmod +x /opt/nri/hooks/phase-alignment-hook"
+sudo mkdir -p /opt/nri/hooks
+sudo cp phase-alignment-hook /opt/nri/hooks/
+sudo chmod +x /opt/nri/hooks/phase-alignment-hook
+echo "Building phase oci hooks is completed"
