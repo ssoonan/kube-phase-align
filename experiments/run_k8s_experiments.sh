@@ -172,10 +172,14 @@ cleanup() {
     # Delete PVCs (our specific ones)
     kubectl delete pvc rtacc-config-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
     kubectl delete pvc rtacc-logs-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+    kubectl delete pvc rtacc-shm-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+    kubectl delete pvc nri-hooks-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
 
     # Delete PVs (our specific ones)
     kubectl delete pv rtacc-config-pv --ignore-not-found=true 2>/dev/null || true
     kubectl delete pv rtacc-logs-pv --ignore-not-found=true 2>/dev/null || true
+    kubectl delete pv rtacc-shm-pv --ignore-not-found=true 2>/dev/null || true
+    kubectl delete pv nri-hooks-pv --ignore-not-found=true 2>/dev/null || true
 
     # Delete namespace
     log_info "Deleting namespace..."
@@ -205,6 +209,9 @@ setup_infrastructure() {
     kubectl apply -f "$K8S_DIR/02-config-pvc.yaml"
     sleep 1
 
+    kubectl apply -f "$K8S_DIR/14-shm-pv.yaml"
+    kubectl apply -f "$K8S_DIR/15-nri-hooks-pv.yaml"
+
     # Create configmap with dynamic USE_PHASE_DAEMON value
     local use_phase_daemon_value="0"
     if [ "$ENABLE_PHASE_DAEMON" = true ]; then
@@ -227,6 +234,8 @@ setup_infrastructure() {
     # Create logger service
     kubectl apply -f "$K8S_DIR/04-logger-service.yaml"
     sleep 1
+
+    deploy_phase_daemon
 
     log_success "Infrastructure setup complete"
 }
@@ -645,7 +654,9 @@ main() {
     local experiment_name="experiment_${timestamp}"
 
     # Add suffix based on options
-    if [ "$ENABLE_PHASE_DAEMON" = true ] && [ "$IN_PHASE" = true ]; then
+    if [ "$IN_PHASE" = true ]; then
+        experiment_name="${experiment_name}_in-phase"
+    elif [ "$ENABLE_PHASE_DAEMON" = true ] && [ "$IN_PHASE" = true ]; then
         experiment_name="${experiment_name}_phase-daemon_in-phase"
     elif [ "$ENABLE_PHASE_DAEMON" = true ]; then
         experiment_name="${experiment_name}_phase-daemon"
