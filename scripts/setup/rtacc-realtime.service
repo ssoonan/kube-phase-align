@@ -1,0 +1,11 @@
+[Unit]
+Description=RTACC Real-time Task Configuration
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/rtacc-realtime-setup.sh
+
+[Install]
+WantedBy=multi-user.target
