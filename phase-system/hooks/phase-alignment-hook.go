@@ -71,13 +71,13 @@ func main() {
 
 	fmt.Printf("[Phase Hook] Received T0 from phase daemon: %d.%09d (sec.nsec)\n", t0Sec, t0Nsec)
 
-	// 3. Get epsilon_t (task initialization latency)
-	epsilonUs := getTaskInitLatency()
-	fmt.Printf("[Phase Hook] Task init latency (epsilon_t): %d microseconds\n", epsilonUs)
+	// // 3. Get epsilon_t (task initialization latency)
+	// epsilonUs := getTaskInitLatency()
+	// fmt.Printf("[Phase Hook] Task init latency (epsilon_t): %d microseconds\n", epsilonUs)
 
-	// 4. Calculate sleep target: T0 - epsilon_t
-	targetSec, targetNsec := subtractMicroseconds(t0Sec, t0Nsec, epsilonUs)
-
+	// // 4. Calculate sleep target: T0 - epsilon_t
+	// targetSec, targetNsec := subtractMicroseconds(t0Sec, t0Nsec, epsilonUs)
+	targetSec, targetNsec := t0Sec, t0Nsec
 	if targetSec == 0 && targetNsec == 0 {
 		fmt.Fprintf(os.Stderr, "[Phase Hook] WARNING: Target time is in the past, skipping sleep\n")
 		os.Exit(0)
