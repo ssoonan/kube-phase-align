@@ -30,6 +30,16 @@ bool MiddleWorkload::initialize(const TaskConfig& config) {
     return true;
 }
 
+void MiddleWorkload::recordArrivalTime() {
+    // Record first task start time immediately (before any deferred init)
+    if (!first_task_recorded_) {
+        clock_gettime(CLOCK_MONOTONIC, &first_task_start_);
+        first_task_recorded_ = true;
+        DEBUG_LOG_COUT << "[" << config_.name << "] First arrival time recorded: "
+                  << (Utils::timespecToMicroseconds(first_task_start_) / 1000.0) << " ms" << std::endl;
+    }
+}
+
 void MiddleWorkload::execute() {
     // Calculate deterministic arrival time
     uint64_t arrival_time_us = calculateArrivalTime();
@@ -124,12 +134,8 @@ void MiddleWorkload::executeSimulationPhases() {
 }
 
 uint64_t MiddleWorkload::calculateArrivalTime() {
-    struct timespec current_time;
-    clock_gettime(CLOCK_MONOTONIC, &current_time);
-    if (!first_task_recorded_) {
-        first_task_start_ = current_time;
-        first_task_recorded_ = true;
-    }
+    // first_task_start_ should already be set by recordArrivalTime() in first job
+    // For subsequent jobs, just calculate based on the recorded base time
     return Utils::calculateDeterministicArrivalTime(
         Utils::timespecToMicroseconds(first_task_start_),
         task_sequence_ + 1,

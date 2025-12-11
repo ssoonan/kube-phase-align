@@ -36,6 +36,7 @@ public:
 
     // IWorkload interface implementation
     bool initialize(const TaskConfig& config) override;
+    void recordArrivalTime() override;
     void execute() override;  // Single execution (for testing)
     TaskType getType() const override { return TaskType::SOURCE; }
     std::string getName() const override { return config_.name; }

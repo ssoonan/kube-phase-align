@@ -23,6 +23,7 @@ public:
     virtual ~MiddleWorkload() = default;
 
     bool initialize(const TaskConfig& config) override;
+    void recordArrivalTime() override;
     void execute() override;
     TaskType getType() const override { return TaskType::MIDDLE; }
     std::string getName() const override { return config_.name; }

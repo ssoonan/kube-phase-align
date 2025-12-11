@@ -47,6 +47,16 @@ public:
     virtual void setLogger(std::shared_ptr<ILogger> logger) = 0;
 
     /**
+     * @brief Record arrival time for the first job
+     *
+     * This method is called BEFORE deferred initialization to record
+     * the earliest possible arrival time without initialization overhead.
+     * Only affects the first job - subsequent jobs calculate arrival time
+     * in execute().
+     */
+    virtual void recordArrivalTime() = 0;
+
+    /**
      * @brief Execute the main task workload
      *
      * This method implements the core task execution logic including:

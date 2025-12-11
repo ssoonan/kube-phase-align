@@ -22,6 +22,7 @@ public:
     virtual ~SinkWorkload() = default;
 
     bool initialize(const TaskConfig& config) override;
+    void recordArrivalTime() override;
     void execute() override;
     TaskType getType() const override { return TaskType::SINK; }
     std::string getName() const override { return config_.name; }

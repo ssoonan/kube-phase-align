@@ -71,6 +71,20 @@ void TaskRunner::run() {
     current_cycle_ = 0;
     bool first_cycle = true;
 
+    // ===== Pre-loop: Create minimal workload for arrival time recording =====
+    // Create workload with minimal initialization (only for calculateArrivalTime)
+    workload_ = TaskFactory::createWorkload(task_config_);
+    if (!workload_) {
+        ERROR_LOG("Failed to create workload");
+        return;
+    }
+
+    // Initialize workload with minimal config (no communicator/logger yet)
+    if (!workload_->initialize(task_config_)) {
+        ERROR_LOG("Failed to initialize workload");
+        return;
+    }
+
     while (!shutdown_requested_ && !signal_received_) {
         // Wait for next cycle (first cycle returns immediately without sleep)
         if (!scheduler_->waitNextCycle()) {
@@ -78,9 +92,14 @@ void TaskRunner::run() {
             break;
         }
 
-        // ===== First cycle: Perform deferred initialization =====
+        current_cycle_++;
+
+        // ===== First cycle: Record arrival time FIRST, then deferred init =====
         if (first_cycle) {
-            INFO_LOG("First job: performing deferred initialization");
+            // Record arrival time immediately (before any heavy initialization)
+            workload_->recordArrivalTime();
+
+            INFO_LOG("First job: performing deferred initialization after arrival time recorded");
 
             // 1. Create and initialize communicator
             communicator_ = TaskFactory::createCommunicator(task_config_.communication);
@@ -113,27 +132,14 @@ void TaskRunner::run() {
                 break;
             }
 
-            // 3. Create and initialize workload
-            workload_ = TaskFactory::createWorkload(task_config_);
-            if (!workload_) {
-                ERROR_LOG("Failed to create workload");
-                break;
-            }
-
+            // 3. Set communicator and logger to workload
             workload_->setCommunicator(communicator_);
             workload_->setLogger(logger_);
-
-            if (!workload_->initialize(task_config_)) {
-                ERROR_LOG("Failed to initialize workload");
-                break;
-            }
 
             INFO_LOG("Deferred initialization completed successfully");
             first_cycle = false;
         }
         // ===== End of first cycle initialization =====
-
-        current_cycle_++;
 
         // Execute workload
         try {
