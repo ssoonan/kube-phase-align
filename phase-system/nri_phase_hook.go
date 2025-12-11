@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 
@@ -14,8 +13,8 @@ const (
 	// Plugin name
 	PluginName = "phase-hook"
 
-	// Hook binary path on host
-	HookBinaryPath = "/opt/nri/hooks/phase-alignment-hook"
+	// Wrapper binary path (host path, mounted into containers)
+	WrapperBinaryPath = "/opt/nri/hooks/phase-wrapper"
 
 	// Target namespace for real-time tasks
 	TargetNamespace = "rtacc"
@@ -56,20 +55,20 @@ func (p *PhaseHookPlugin) RemovePodSandbox(ctx context.Context, pod *api.PodSand
 }
 
 // CreateContainer is called when a container is created
-// This is where we inject the OCI startContainer hook
+// This is where we modify process.args to inject phase wrapper
 func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error) {
 	log.Printf("[PhaseHookPlugin] Creating container: %s in pod %s (namespace: %s)\n",
 		container.Id, pod.Id, pod.Namespace)
 
 	// Check if this pod is in the rtacc namespace (real-time tasks)
 	if pod.Namespace != TargetNamespace {
-		log.Printf("[PhaseHookPlugin] Skipping hook injection - namespace %s != %s\n",
+		log.Printf("[PhaseHookPlugin] Skipping args injection - namespace %s != %s\n",
 			pod.Namespace, TargetNamespace)
 		return nil, nil, nil
 	}
 
 	// Check if this is a task (not system daemon)
-	// Only inject hooks for pods with type=task label
+	// Only inject wrapper for pods with type=task label
 	podType := pod.Labels["type"]
 	if podType != "task" {
 		log.Printf("[PhaseHookPlugin] Skipping non-task pod (type=%s)\n", podType)
@@ -77,36 +76,46 @@ func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandb
 	}
 
 	// Extract task name from 'app' label
-	// Use pod.Labels["app"] to get the actual task name (e.g., "detection", "lidar-grabber")
 	taskName := pod.Labels["app"]
 	if taskName == "" {
-		log.Printf("[PhaseHookPlugin] WARNING: Pod has no 'app' label, skipping hook injection\n")
+		log.Printf("[PhaseHookPlugin] WARNING: Pod has no 'app' label, skipping args injection\n")
 		return nil, nil, nil
 	}
 
-	log.Printf("[PhaseHookPlugin] Injecting phase alignment hook for task: %s\n", taskName)
+	// Get original args from container
+	originalArgs := container.Args
+	if len(originalArgs) == 0 {
+		log.Printf("[PhaseHookPlugin] WARNING: Container has no args, skipping injection\n")
+		return nil, nil, nil
+	}
 
-	// Create ContainerAdjustment to inject OCI hooks
+	log.Printf("[PhaseHookPlugin] Original args for task %s: %v\n", taskName, originalArgs)
+
+	// Create new args with wrapper prepended
+	// New format: [phase-wrapper, task_name, original_arg0, original_arg1, ...]
+	newArgs := make([]string, 0, len(originalArgs)+2)
+	newArgs = append(newArgs, WrapperBinaryPath)
+	newArgs = append(newArgs, taskName)
+	newArgs = append(newArgs, originalArgs...)
+
+	log.Printf("[PhaseHookPlugin] Modified args for task %s: %v\n", taskName, newArgs)
+
+	// Create ContainerAdjustment to modify process.args
 	adjust := &api.ContainerAdjustment{
-		Hooks: &api.Hooks{
-			// StartContainer hook runs after container creation but before execve
-			StartContainer: []*api.Hook{
-				{
-					Path: HookBinaryPath,
-					Args: []string{"phase-alignment-hook"}, // argv[0]
-					Env: []string{
-						fmt.Sprintf("TASK_NAME=%s", taskName),
-						// Optional: pass epsilon_t if available
-						// fmt.Sprintf("TASK_INIT_LATENCY_US=%s", getInitLatency(taskName)),
-					},
-					// Timeout: 30 seconds (allow up to 30s for phase alignment)
-					Timeout: &api.OptionalInt{Value: 30},
-				},
+		Args: newArgs,
+		Env: []*api.KeyValue{
+			{
+				Key:   "TASK_NAME",
+				Value: taskName,
+			},
+			{
+				Key:   "PHASE_DAEMON_SOCKET",
+				Value: "/dev/shm/phase-daemon.sock",
 			},
 		},
 	}
 
-	log.Printf("[PhaseHookPlugin] Successfully injected hook for task %s\n", taskName)
+	log.Printf("[PhaseHookPlugin] Successfully injected wrapper for task %s\n", taskName)
 	return adjust, nil, nil
 }
 
