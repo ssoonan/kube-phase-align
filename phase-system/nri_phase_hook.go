@@ -57,77 +57,79 @@ func (p *PhaseHookPlugin) RemovePodSandbox(ctx context.Context, pod *api.PodSand
 // CreateContainer is called when a container is created
 // This is where we modify process.args to inject phase wrapper
 func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error) {
-	log.Printf("[PhaseHookPlugin] Creating container: %s in pod %s (namespace: %s)\n",
-		container.Id, pod.Id, pod.Namespace)
-
-	// Check if this pod is in the rtacc namespace (real-time tasks)
-	if pod.Namespace != TargetNamespace {
-		log.Printf("[PhaseHookPlugin] Skipping args injection - namespace %s != %s\n",
-			pod.Namespace, TargetNamespace)
+	if pod.GetNamespace() != TargetNamespace {
 		return nil, nil, nil
 	}
 
-	// Check if this is a task (not system daemon)
-	// Only inject wrapper for pods with type=task label
-	podType := pod.Labels["type"]
-	if podType != "task" {
-		log.Printf("[PhaseHookPlugin] Skipping non-task pod (type=%s)\n", podType)
+	if pod.GetLabels()["type"] != "task" {
 		return nil, nil, nil
 	}
 
-	// Extract task name from 'app' label
-	taskName := pod.Labels["app"]
+	taskName := pod.GetLabels()["app"]
 	if taskName == "" {
-		log.Printf("[PhaseHookPlugin] WARNING: Pod has no 'app' label, skipping args injection\n")
 		return nil, nil, nil
 	}
 
-	// Get original args from container
-	originalArgs := container.Args
+	// GetArgs() 메서드 사용
+	originalArgs := container.GetArgs()
 	if len(originalArgs) == 0 {
-		log.Printf("[PhaseHookPlugin] WARNING: Container has no args, skipping injection\n")
 		return nil, nil, nil
 	}
 
-	log.Printf("[PhaseHookPlugin] Original args for task %s: %v\n", taskName, originalArgs)
-
-	// Create new args with wrapper prepended
-	// New format: [phase-wrapper, task_name, original_arg0, original_arg1, ...]
-	newArgs := make([]string, 0, len(originalArgs)+2)
-	newArgs = append(newArgs, WrapperBinaryPath)
-	newArgs = append(newArgs, taskName)
+	newArgs := []string{WrapperBinaryPath, taskName}
 	newArgs = append(newArgs, originalArgs...)
 
-	log.Printf("[PhaseHookPlugin] Modified args for task %s: %v\n", taskName, newArgs)
+	adjust := &api.ContainerAdjustment{}
+	adjust.SetArgs(newArgs)
 
-	// Create ContainerAdjustment to modify process.args
-	adjust := &api.ContainerAdjustment{
-		Args: newArgs,
-		Env: []*api.KeyValue{
-			{
-				Key:   "TASK_NAME",
-				Value: taskName,
-			},
-			{
-				Key:   "PHASE_DAEMON_SOCKET",
-				Value: "/dev/shm/phase-daemon.sock",
-			},
-		},
-	}
-
-	log.Printf("[PhaseHookPlugin] Successfully injected wrapper for task %s\n", taskName)
+	log.Printf("[PhaseHookPlugin] Injected wrapper for task %s: %v\n", taskName, newArgs)
 	return adjust, nil, nil
 }
 
 // PostCreateContainer is called after a container is created
 func (p *PhaseHookPlugin) PostCreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
 	log.Printf("[PhaseHookPlugin] Post-creating container: %s\n", container.Id)
+
+	// CRITICAL: Verify if our adjustment was actually applied
+	if pod.Namespace == TargetNamespace && pod.Labels["type"] == "task" {
+		log.Printf("[PhaseHookPlugin] ===== POST-CREATE VERIFICATION =====\n")
+		log.Printf("[PhaseHookPlugin] Container ID: %s\n", container.Id)
+		log.Printf("[PhaseHookPlugin] Task Name (label): %s\n", pod.Labels["app"])
+		log.Printf("[PhaseHookPlugin] Final Args: %v\n", container.Args)
+		log.Printf("[PhaseHookPlugin] Final Env: %v\n", container.Env)
+
+		// Check if wrapper is in args
+		if len(container.Args) > 0 && container.Args[0] == WrapperBinaryPath {
+			log.Printf("[PhaseHookPlugin] ✓ Wrapper injection CONFIRMED\n")
+		} else {
+			log.Printf("[PhaseHookPlugin] ✗ WARNING: Wrapper NOT in args! Args[0] = %s\n",
+				container.Args[0])
+		}
+		log.Printf("[PhaseHookPlugin] ===================================\n")
+	}
+
 	return nil
 }
 
 // StartContainer is called when a container is started
 func (p *PhaseHookPlugin) StartContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
 	log.Printf("[PhaseHookPlugin] Starting container: %s\n", container.Id)
+
+	// Final verification at start time
+	if pod.Namespace == TargetNamespace && pod.Labels["type"] == "task" {
+		log.Printf("[PhaseHookPlugin] ===== START-TIME VERIFICATION =====\n")
+		log.Printf("[PhaseHookPlugin] Task: %s\n", pod.Labels["app"])
+		log.Printf("[PhaseHookPlugin] Args at start: %v\n", container.Args)
+		log.Printf("[PhaseHookPlugin] Env at start: %v\n", container.Env)
+		if len(container.Args) > 0 && container.Args[0] == WrapperBinaryPath {
+			log.Printf("[PhaseHookPlugin] ✓ Container will execute with wrapper\n")
+		} else {
+			log.Printf("[PhaseHookPlugin] ✗ CRITICAL: Container will execute WITHOUT wrapper!\n")
+			log.Printf("[PhaseHookPlugin] This means NRI adjustment was NOT applied by runtime\n")
+		}
+		log.Printf("[PhaseHookPlugin] ==================================\n")
+	}
+
 	return nil
 }
 
