@@ -13,7 +13,10 @@ const (
 	// Plugin name
 	PluginName = "phase-hook"
 
-	// Wrapper binary path (host path, mounted into containers)
+	// LD_PRELOAD hook library path (host path, mounted into containers)
+	PhaseHookLibPath = "/opt/nri/hooks/libphase_hook.so"
+
+	// Wrapper binary path (host path, mounted into containers) - legacy
 	WrapperBinaryPath = "/opt/nri/hooks/phase-wrapper"
 
 	// Target namespace for real-time tasks
@@ -55,7 +58,7 @@ func (p *PhaseHookPlugin) RemovePodSandbox(ctx context.Context, pod *api.PodSand
 }
 
 // CreateContainer is called when a container is created
-// This is where we modify process.args to inject phase wrapper
+// This is where we inject LD_PRELOAD environment variable for phase alignment
 func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error) {
 	if pod.GetNamespace() != TargetNamespace {
 		return nil, nil, nil
@@ -70,19 +73,17 @@ func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandb
 		return nil, nil, nil
 	}
 
-	// GetArgs() 메서드 사용
-	originalArgs := container.GetArgs()
-	if len(originalArgs) == 0 {
-		return nil, nil, nil
-	}
-
-	newArgs := []string{WrapperBinaryPath, taskName}
-	newArgs = append(newArgs, originalArgs...)
-
+	// Create adjustment with environment variables
 	adjust := &api.ContainerAdjustment{}
-	adjust.SetArgs(newArgs)
 
-	log.Printf("[PhaseHookPlugin] Injected wrapper for task %s: %v\n", taskName, newArgs)
+	// Inject LD_PRELOAD and TASK_NAME environment variables
+	adjust.AddEnv("LD_PRELOAD", PhaseHookLibPath)
+	adjust.AddEnv("TASK_NAME", taskName)
+
+	log.Printf("[PhaseHookPlugin] Injected LD_PRELOAD hook for task %s\n", taskName)
+	log.Printf("[PhaseHookPlugin]   LD_PRELOAD=%s\n", PhaseHookLibPath)
+	log.Printf("[PhaseHookPlugin]   TASK_NAME=%s\n", taskName)
+
 	return adjust, nil, nil
 }
 
@@ -95,15 +96,31 @@ func (p *PhaseHookPlugin) PostCreateContainer(ctx context.Context, pod *api.PodS
 		log.Printf("[PhaseHookPlugin] ===== POST-CREATE VERIFICATION =====\n")
 		log.Printf("[PhaseHookPlugin] Container ID: %s\n", container.Id)
 		log.Printf("[PhaseHookPlugin] Task Name (label): %s\n", pod.Labels["app"])
-		log.Printf("[PhaseHookPlugin] Final Args: %v\n", container.Args)
-		log.Printf("[PhaseHookPlugin] Final Env: %v\n", container.Env)
+		log.Printf("[PhaseHookPlugin] Environment Variables:\n")
 
-		// Check if wrapper is in args
-		if len(container.Args) > 0 && container.Args[0] == WrapperBinaryPath {
-			log.Printf("[PhaseHookPlugin] ✓ Wrapper injection CONFIRMED\n")
+		// Check if LD_PRELOAD and TASK_NAME are in environment
+		hasLdPreload := false
+		hasTaskName := false
+		for _, env := range container.Env {
+			if env == "LD_PRELOAD="+PhaseHookLibPath {
+				log.Printf("[PhaseHookPlugin]   ✓ %s\n", env)
+				hasLdPreload = true
+			} else if env == "TASK_NAME="+pod.Labels["app"] {
+				log.Printf("[PhaseHookPlugin]   ✓ %s\n", env)
+				hasTaskName = true
+			}
+		}
+
+		if hasLdPreload && hasTaskName {
+			log.Printf("[PhaseHookPlugin] ✓ LD_PRELOAD hook injection CONFIRMED\n")
 		} else {
-			log.Printf("[PhaseHookPlugin] ✗ WARNING: Wrapper NOT in args! Args[0] = %s\n",
-				container.Args[0])
+			log.Printf("[PhaseHookPlugin] ✗ WARNING: Hook NOT properly injected!\n")
+			if !hasLdPreload {
+				log.Printf("[PhaseHookPlugin]   Missing: LD_PRELOAD=%s\n", PhaseHookLibPath)
+			}
+			if !hasTaskName {
+				log.Printf("[PhaseHookPlugin]   Missing: TASK_NAME=%s\n", pod.Labels["app"])
+			}
 		}
 		log.Printf("[PhaseHookPlugin] ===================================\n")
 	}
@@ -119,12 +136,20 @@ func (p *PhaseHookPlugin) StartContainer(ctx context.Context, pod *api.PodSandbo
 	if pod.Namespace == TargetNamespace && pod.Labels["type"] == "task" {
 		log.Printf("[PhaseHookPlugin] ===== START-TIME VERIFICATION =====\n")
 		log.Printf("[PhaseHookPlugin] Task: %s\n", pod.Labels["app"])
-		log.Printf("[PhaseHookPlugin] Args at start: %v\n", container.Args)
-		log.Printf("[PhaseHookPlugin] Env at start: %v\n", container.Env)
-		if len(container.Args) > 0 && container.Args[0] == WrapperBinaryPath {
-			log.Printf("[PhaseHookPlugin] ✓ Container will execute with wrapper\n")
+
+		// Check environment variables
+		hasLdPreload := false
+		for _, env := range container.Env {
+			if env == "LD_PRELOAD="+PhaseHookLibPath {
+				hasLdPreload = true
+				break
+			}
+		}
+
+		if hasLdPreload {
+			log.Printf("[PhaseHookPlugin] ✓ Container will execute with LD_PRELOAD hook\n")
 		} else {
-			log.Printf("[PhaseHookPlugin] ✗ CRITICAL: Container will execute WITHOUT wrapper!\n")
+			log.Printf("[PhaseHookPlugin] ✗ CRITICAL: Container will execute WITHOUT hook!\n")
 			log.Printf("[PhaseHookPlugin] This means NRI adjustment was NOT applied by runtime\n")
 		}
 		log.Printf("[PhaseHookPlugin] ==================================\n")
