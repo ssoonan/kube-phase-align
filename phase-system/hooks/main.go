@@ -2,318 +2,184 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"os"
-
-	"github.com/sirupsen/logrus"
 
 	"github.com/containerd/nri/pkg/api"
 	"github.com/containerd/nri/pkg/stub"
 )
 
 const (
-	// Plugin name and version
+	// Plugin name
 	PluginName = "phase-hook"
-	PluginVersion = "1.0.0"
 
 	// Wrapper binary path (host path, mounted into containers)
-	DefaultWrapperBinaryPath = "/opt/nri/hooks/phase-wrapper"
+	WrapperBinaryPath = "/opt/nri/hooks/phase-wrapper"
 
-	// Target namespace and labels for real-time tasks
+	// Target namespace for real-time tasks
 	TargetNamespace = "rtacc"
-	TargetLabelType = "task"
-	TargetLabelApp = "app"
-
-	// Debug flag from environment
-	DebugEnv = "PHASE_HOOK_DEBUG"
 )
 
-// Config represents the phase hook plugin configuration
-type Config struct {
-	WrapperBinaryPath string
-	TargetNamespace   string
-	EnableDebug       bool
-}
-
 // PhaseHookPlugin implements NRI plugin for injecting phase alignment hooks
-type PhaseHookPlugin struct {
-	stub   stub.Stub
-	config *Config
-	log    *logrus.Logger
-}
+type PhaseHookPlugin struct{}
 
 // Configure is called when the plugin is loaded
-// This is where we initialize configuration similar to memory.go
 func (p *PhaseHookPlugin) Configure(ctx context.Context, config, runtime, version string) (stub.EventMask, error) {
-	// Initialize logger (similar to memory.go)
-	p.log.Infof("[PhaseHook] Configured: runtime=%s, version=%s, plugin_version=%s",
-		runtime, version, PluginVersion)
-
-	// Apply configuration
-	if p.config == nil {
-		p.config = &Config{
-			WrapperBinaryPath: DefaultWrapperBinaryPath,
-			TargetNamespace:   TargetNamespace,
-			EnableDebug:       os.Getenv(DebugEnv) != "",
-		}
-	}
-
-	// Validate wrapper binary exists
-	if _, err := os.Stat(p.config.WrapperBinaryPath); os.IsNotExist(err) {
-		p.log.Warnf("[PhaseHook] WARNING: Wrapper binary not found at %q: %v",
-			p.config.WrapperBinaryPath, err)
-	}
-
-	p.log.Debugf("[PhaseHook] Configuration loaded: wrapperPath=%q, namespace=%q, debug=%v",
-		p.config.WrapperBinaryPath, p.config.TargetNamespace, p.config.EnableDebug)
-
-	// Return 0 to indicate no specific event mask (uses default handlers)
+	log.Printf("[PhaseHookPlugin] Configured: runtime=%s, version=%s\n", runtime, version)
+	// Return 0 to let the stub discover handlers automatically
 	return 0, nil
 }
 
 // Synchronize is called to synchronize the plugin state
 func (p *PhaseHookPlugin) Synchronize(ctx context.Context, pods []*api.PodSandbox, containers []*api.Container) ([]*api.ContainerUpdate, error) {
-	p.log.Tracef("[PhaseHook] Synchronizing %d pods and %d containers", len(pods), len(containers))
+	log.Printf("[PhaseHookPlugin] Synchronizing %d pods and %d containers\n", len(pods), len(containers))
 	return nil, nil
 }
 
-// pprintCtr returns unique human readable container name (similar to memory.go)
-func pprintPodCtr(pod *api.PodSandbox, ctr *api.Container) string {
-	return fmt.Sprintf("%s/%s:%s", pod.GetNamespace(), pod.GetName(), ctr.GetName())
+// RunPodSandbox is called when a pod sandbox is created
+func (p *PhaseHookPlugin) RunPodSandbox(ctx context.Context, pod *api.PodSandbox) error {
+	log.Printf("[PhaseHookPlugin] Running pod sandbox: %s (namespace: %s)\n", pod.Id, pod.Namespace)
+	return nil
 }
 
-// shouldInjectWrapper checks if the container should have wrapper injection
-// Returns (shouldInject, taskName, error)
-func (p *PhaseHookPlugin) shouldInjectWrapper(pod *api.PodSandbox, ctr *api.Container) (bool, string, error) {
-	// Check namespace
-	if pod.GetNamespace() != p.config.TargetNamespace {
-		p.log.Tracef("[PhaseHook] Pod namespace %q != target %q, skip injection",
-			pod.GetNamespace(), p.config.TargetNamespace)
-		return false, "", nil
-	}
+// StopPodSandbox is called when a pod sandbox is stopped
+func (p *PhaseHookPlugin) StopPodSandbox(ctx context.Context, pod *api.PodSandbox) error {
+	log.Printf("[PhaseHookPlugin] Stopping pod sandbox: %s\n", pod.Id)
+	return nil
+}
 
-	// Check pod labels for type=task
-	labels := pod.GetLabels()
-	if labels == nil || labels[TargetLabelType] != TargetLabelType {
-		p.log.Tracef("[PhaseHook] Pod labels missing or type != %q, skip injection", TargetLabelType)
-		return false, "", nil
-	}
-
-	// Extract task name from label
-	taskName := labels[TargetLabelApp]
-	if taskName == "" {
-		p.log.Warnf("[PhaseHook] Pod %s/%s has type=task but missing app label, skip injection",
-			pod.GetNamespace(), pod.GetName())
-		return false, "", nil
-	}
-
-	p.log.Tracef("[PhaseHook] Should inject wrapper for task %q", taskName)
-	return true, taskName, nil
+// RemovePodSandbox is called when a pod sandbox is removed
+func (p *PhaseHookPlugin) RemovePodSandbox(ctx context.Context, pod *api.PodSandbox) error {
+	log.Printf("[PhaseHookPlugin] Removing pod sandbox: %s\n", pod.Id)
+	return nil
 }
 
 // CreateContainer is called when a container is created
-// This is where we modify process.args to inject phase wrapper (similar to memory.go)
-func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandbox, ctr *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error) {
-	ppName := pprintPodCtr(pod, ctr)
-	p.log.Tracef("[PhaseHook] CreateContainer %s", ppName)
-
-	// Check if injection is needed
-	shouldInject, taskName, err := p.shouldInjectWrapper(pod, ctr)
-	if err != nil {
-		p.log.Errorf("[PhaseHook] CreateContainer %s: failed to check injection criteria: %v",
-			ppName, err)
-		return nil, nil, err
-	}
-
-	if !shouldInject {
-		p.log.Tracef("[PhaseHook] CreateContainer %s: no injection needed", ppName)
+// This is where we modify process.args to inject phase wrapper
+func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error) {
+	if pod.GetNamespace() != TargetNamespace {
 		return nil, nil, nil
 	}
 
-	// Get original args
-	originalArgs := ctr.GetArgs()
+	if pod.GetLabels()["type"] != "task" {
+		return nil, nil, nil
+	}
+
+	taskName := pod.GetLabels()["app"]
+	if taskName == "" {
+		return nil, nil, nil
+	}
+
+	// GetArgs() 메서드 사용
+	originalArgs := container.GetArgs()
 	if len(originalArgs) == 0 {
-		p.log.Warnf("[PhaseHook] CreateContainer %s: container has no args, skip injection",
-			ppName)
 		return nil, nil, nil
 	}
 
-	p.log.Debugf("[PhaseHook] CreateContainer %s: original args: %v", ppName, originalArgs)
-
-	// Create new args with wrapper prepended
-	newArgs := []string{p.config.WrapperBinaryPath, taskName}
+	newArgs := []string{WrapperBinaryPath, taskName}
 	newArgs = append(newArgs, originalArgs...)
 
-	p.log.Infof("[PhaseHook] CreateContainer %s: injecting wrapper for task %q",
-		ppName, taskName)
+	adjust := &api.ContainerAdjustment{}
+	adjust.SetArgs(newArgs)
 
-	// Create container adjustment (similar to memory.go)
-	ca := &api.ContainerAdjustment{}
-	ca.SetArgs(newArgs)
-
-	if p.config.EnableDebug {
-		p.log.Infof("[PhaseHook] CreateContainer %s: NEW ARGS: %v", ppName, newArgs)
-	}
-
-	return ca, nil, nil
+	log.Printf("[PhaseHookPlugin] Injected wrapper for task %s: %v\n", taskName, newArgs)
+	return adjust, nil, nil
 }
 
 // PostCreateContainer is called after a container is created
-// Added for debugging/verification (memory.go doesn't have this)
-func (p *PhaseHookPlugin) PostCreateContainer(ctx context.Context, pod *api.PodSandbox, ctr *api.Container) error {
-	ppName := pprintPodCtr(pod, ctr)
+func (p *PhaseHookPlugin) PostCreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
+	log.Printf("[PhaseHookPlugin] Post-creating container: %s\n", container.Id)
 
-	// Only verify if debug is enabled
-	if !p.config.EnableDebug {
-		return nil
-	}
+	// CRITICAL: Verify if our adjustment was actually applied
+	if pod.Namespace == TargetNamespace && pod.Labels["type"] == "task" {
+		log.Printf("[PhaseHookPlugin] ===== POST-CREATE VERIFICATION =====\n")
+		log.Printf("[PhaseHookPlugin] Container ID: %s\n", container.Id)
+		log.Printf("[PhaseHookPlugin] Task Name (label): %s\n", pod.Labels["app"])
+		log.Printf("[PhaseHookPlugin] Final Args: %v\n", container.Args)
+		log.Printf("[PhaseHookPlugin] Final Env: %v\n", container.Env)
 
-	shouldInject, taskName, _ := p.shouldInjectWrapper(pod, ctr)
-	if !shouldInject {
-		return nil
-	}
-
-	// Post-create verification: check if adjustment was applied
-	currentArgs := ctr.GetArgs()
-
-	p.log.Infof("[PhaseHook] POST-CREATE DEBUG (task=%s): Args=%v", taskName, currentArgs)
-
-	if len(currentArgs) > 0 && currentArgs[0] == p.config.WrapperBinaryPath {
-		p.log.Infof("[PhaseHook] ✓ Wrapper injection VERIFIED at PostCreateContainer (%s)", ppName)
-	} else {
-		p.log.Warnf("[PhaseHook] ✗ WARNING: Wrapper NOT in args at PostCreateContainer (%s)",
-			ppName)
-		if len(currentArgs) > 0 {
-			p.log.Warnf("[PhaseHook]   Args[0]=%q (expected %q)", currentArgs[0], p.config.WrapperBinaryPath)
+		// Check if wrapper is in args
+		if len(container.Args) > 0 && container.Args[0] == WrapperBinaryPath {
+			log.Printf("[PhaseHookPlugin] ✓ Wrapper injection CONFIRMED\n")
+		} else {
+			log.Printf("[PhaseHookPlugin] ✗ WARNING: Wrapper NOT in args! Args[0] = %s\n",
+				container.Args[0])
 		}
+		log.Printf("[PhaseHookPlugin] ===================================\n")
 	}
 
 	return nil
 }
 
 // StartContainer is called when a container is started
-// Added for debugging/verification
-func (p *PhaseHookPlugin) StartContainer(ctx context.Context, pod *api.PodSandbox, ctr *api.Container) error {
-	ppName := pprintPodCtr(pod, ctr)
+func (p *PhaseHookPlugin) StartContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
+	log.Printf("[PhaseHookPlugin] Starting container: %s\n", container.Id)
 
-	// Only verify if debug is enabled
-	if !p.config.EnableDebug {
-		return nil
-	}
-
-	shouldInject, taskName, _ := p.shouldInjectWrapper(pod, ctr)
-	if !shouldInject {
-		return nil
-	}
-
-	currentArgs := ctr.GetArgs()
-
-	p.log.Infof("[PhaseHook] START-TIME DEBUG (task=%s): Args=%v", taskName, currentArgs)
-
-	if len(currentArgs) > 0 && currentArgs[0] == p.config.WrapperBinaryPath {
-		p.log.Infof("[PhaseHook] ✓ Wrapper injection CONFIRMED at StartContainer (%s)", ppName)
-	} else {
-		p.log.Errorf("[PhaseHook] ✗ CRITICAL: Wrapper NOT in args at StartContainer (%s)",
-			ppName)
-		if len(currentArgs) > 0 {
-			p.log.Errorf("[PhaseHook]   This means NRI adjustment was NOT applied by runtime!")
-			p.log.Errorf("[PhaseHook]   Args[0]=%q (expected %q)", currentArgs[0], p.config.WrapperBinaryPath)
+	// Final verification at start time
+	if pod.Namespace == TargetNamespace && pod.Labels["type"] == "task" {
+		log.Printf("[PhaseHookPlugin] ===== START-TIME VERIFICATION =====\n")
+		log.Printf("[PhaseHookPlugin] Task: %s\n", pod.Labels["app"])
+		log.Printf("[PhaseHookPlugin] Args at start: %v\n", container.Args)
+		log.Printf("[PhaseHookPlugin] Env at start: %v\n", container.Env)
+		if len(container.Args) > 0 && container.Args[0] == WrapperBinaryPath {
+			log.Printf("[PhaseHookPlugin] ✓ Container will execute with wrapper\n")
+		} else {
+			log.Printf("[PhaseHookPlugin] ✗ CRITICAL: Container will execute WITHOUT wrapper!\n")
+			log.Printf("[PhaseHookPlugin] This means NRI adjustment was NOT applied by runtime\n")
 		}
+		log.Printf("[PhaseHookPlugin] ==================================\n")
 	}
 
 	return nil
 }
 
-// onClose handles losing connection to container runtime (similar to memory.go)
-func (p *PhaseHookPlugin) onClose() {
-	p.log.Infof("[PhaseHook] Connection to the runtime lost, exiting...")
-	os.Exit(0)
-}
-
-// Stub methods (required by NRI plugin interface but not used)
-// Kept minimal to avoid unnecessary logging
-
-func (p *PhaseHookPlugin) RunPodSandbox(ctx context.Context, pod *api.PodSandbox) error {
-	p.log.Tracef("[PhaseHook] RunPodSandbox: %s/%s", pod.Namespace, pod.Name)
+// PostStartContainer is called after a container is started
+func (p *PhaseHookPlugin) PostStartContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
+	log.Printf("[PhaseHookPlugin] Post-starting container: %s\n", container.Id)
 	return nil
 }
 
-func (p *PhaseHookPlugin) StopPodSandbox(ctx context.Context, pod *api.PodSandbox) error {
-	p.log.Tracef("[PhaseHook] StopPodSandbox: %s/%s", pod.Namespace, pod.Name)
-	return nil
-}
-
-func (p *PhaseHookPlugin) RemovePodSandbox(ctx context.Context, pod *api.PodSandbox) error {
-	p.log.Tracef("[PhaseHook] RemovePodSandbox: %s/%s", pod.Namespace, pod.Name)
-	return nil
-}
-
-func (p *PhaseHookPlugin) PostStartContainer(ctx context.Context, pod *api.PodSandbox, ctr *api.Container) error {
-	return nil
-}
-
-func (p *PhaseHookPlugin) UpdateContainer(ctx context.Context, pod *api.PodSandbox, ctr *api.Container, resources *api.LinuxResources) ([]*api.ContainerUpdate, error) {
+// UpdateContainer is called when a container is updated
+func (p *PhaseHookPlugin) UpdateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container, resources *api.LinuxResources) ([]*api.ContainerUpdate, error) {
+	log.Printf("[PhaseHookPlugin] Updating container: %s\n", container.Id)
 	return nil, nil
 }
 
-func (p *PhaseHookPlugin) PostUpdateContainer(ctx context.Context, pod *api.PodSandbox, ctr *api.Container) error {
+// PostUpdateContainer is called after a container is updated
+func (p *PhaseHookPlugin) PostUpdateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
+	log.Printf("[PhaseHookPlugin] Post-updating container: %s\n", container.Id)
 	return nil
 }
 
-func (p *PhaseHookPlugin) StopContainer(ctx context.Context, pod *api.PodSandbox, ctr *api.Container) error {
-	p.log.Tracef("[PhaseHook] StopContainer: %s", pprintPodCtr(pod, ctr))
+// StopContainer is called when a container is stopped
+func (p *PhaseHookPlugin) StopContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
+	log.Printf("[PhaseHookPlugin] Stopping container: %s\n", container.Id)
 	return nil
 }
 
-func (p *PhaseHookPlugin) RemoveContainer(ctx context.Context, pod *api.PodSandbox, ctr *api.Container) error {
-	p.log.Tracef("[PhaseHook] RemoveContainer: %s", pprintPodCtr(pod, ctr))
+// RemoveContainer is called when a container is removed
+func (p *PhaseHookPlugin) RemoveContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
+	log.Printf("[PhaseHookPlugin] Removing container: %s\n", container.Id)
 	return nil
 }
 
 func main() {
-	// Initialize logger (similar to memory.go)
-	log := logrus.StandardLogger()
-	log.SetFormatter(&logrus.TextFormatter{
-		PadLevelText: true,
-	})
-
-	// Check debug environment variable
-	debugEnv := os.Getenv(DebugEnv)
-	if debugEnv != "" {
-		log.SetLevel(logrus.DebugLevel)
-		log.Debugf("[PhaseHook] Debug mode enabled")
-	} else {
-		log.SetLevel(logrus.InfoLevel)
-	}
-
 	// Create plugin instance
-	plugin := &PhaseHookPlugin{
-		config: &Config{
-			WrapperBinaryPath: DefaultWrapperBinaryPath,
-			TargetNamespace:   TargetNamespace,
-			EnableDebug:       debugEnv != "",
-		},
-		log: log,
-	}
+	plugin := &PhaseHookPlugin{}
+	// socketPath := "/run/k3s/containerd/containerd.sock" // 사용자가 원하는 경로
 
-	log.Infof("[PhaseHook] Starting NRI plugin: %s (version %s)", PluginName, PluginVersion)
-
-	// Create NRI stub with options (similar to memory.go)
-	opts := []stub.Option{
-		stub.WithOnClose(plugin.onClose),
-	}
-
-	var err error
-	plugin.stub, err = stub.New(plugin, opts...)
+	// Create NRI stub
+	nriStub, err := stub.New(plugin)
 	if err != nil {
-		log.Fatalf("[PhaseHook] Failed to create NRI plugin stub: %v", err)
+		log.Fatalf("[PhaseHookPlugin] Failed to create NRI plugin stub: %v", err)
 	}
+	log.Printf("[PhaseHookPlugin] Starting NRI plugin: %s\n", PluginName)
 
 	// Run plugin (blocks until shutdown)
-	if err := plugin.stub.Run(context.Background()); err != nil {
-		log.Errorf("[PhaseHook] Plugin exited with error: %v", err)
+	if err := nriStub.Run(context.Background()); err != nil {
+		log.Printf("[PhaseHookPlugin] Plugin exited with error: %v\n", err)
 		os.Exit(1)
 	}
 
-	log.Infof("[PhaseHook] Plugin exited gracefully")
+	log.Printf("[PhaseHookPlugin] Plugin exited gracefully\n")
 }
