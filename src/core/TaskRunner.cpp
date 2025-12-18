@@ -23,7 +23,7 @@ TaskRunner::~TaskRunner() {
 bool TaskRunner::initialize(const std::string& task_config_path) {
     INFO_LOG("Initializing TaskRunner with config: %s", task_config_path.c_str());
 
-    // Load task configuration
+    // 1. Load task configuration (fast operation)
     if (!task_config_.loadFromFile(task_config_path)) {
         ERROR_LOG("Failed to load task configuration: %s", task_config_path.c_str());
         return false;
@@ -34,68 +34,18 @@ bool TaskRunner::initialize(const std::string& task_config_path) {
             task_config_.type_str.c_str(),
             task_config_.period_ms);
 
-    // Apply environment variable overrides
+    // 2. Apply environment variable overrides (fast operation)
     applyEnvironmentOverrides();
 
-    // Validate configuration
+    // 3. Validate configuration (fast operation)
     if (!validateConfiguration()) {
         ERROR_LOG("Configuration validation failed");
         return false;
     }
 
-    // Create communicator
-    communicator_ = TaskFactory::createCommunicator(task_config_.communication);
-    if (!communicator_) {
-        ERROR_LOG("Failed to create communicator");
-        return false;
-    }
-
-    // Set task name for communicator
-    auto shm_comm = dynamic_cast<SHMCommunicator*>(communicator_.get());
-    if (shm_comm) {
-        shm_comm->setTaskName(task_config_.name);
-    }
-
-    // Initialize communicator
-    if (!communicator_->initialize(task_config_.communication)) {
-        ERROR_LOG("Failed to initialize communicator");
-        return false;
-    }
-
-    // Create and initialize logger
-    LoggingConfig log_config;
-    log_config.task_name = task_config_.name;
-    log_config.logger_ip = Utils::getEnvironmentVariable("LOGGER_IP", "127.0.0.1");
-    log_config.logger_port = Utils::getEnvironmentVariableAsInt("LOGGER_PORT", 9999);
-    log_config.log_base_path = Utils::getEnvironmentVariable("LOG_BASE_PATH", "logs/");
-    log_config.enable_async = Utils::getEnvironmentVariableAsInt("ENABLE_ASYNC_LOGGING", 1) != 0;
-
-    logger_ = TaskFactory::createLogger(log_config);
-    if (!logger_) {
-        ERROR_LOG("Failed to create logger");
-        return false;
-    }
-
-    // Create workload
-    workload_ = TaskFactory::createWorkload(task_config_);
-    if (!workload_) {
-        ERROR_LOG("Failed to create workload");
-        return false;
-    }
-
-    // Set communicator and logger
-    workload_->setCommunicator(communicator_);
-    workload_->setLogger(logger_);
-
-    // Initialize workload with config
-    if (!workload_->initialize(task_config_)) {
-        ERROR_LOG("Failed to initialize workload");
-        return false;
-    }
-
-    // Create scheduler
+    // 4. Create and initialize SCHEDULER ONLY (SCHED_FIFO setup)
     SchedulingConfig sched_config;
-    sched_config.task_name = task_config_.name;  // Use task name from config
+    sched_config.task_name = task_config_.name;
     sched_config.period_ms = task_config_.period_ms;
     sched_config.priority = 99;  // SCHED_FIFO priority
     sched_config.offset_for_phase_ms = getPhaseOffset();
@@ -108,10 +58,10 @@ bool TaskRunner::initialize(const std::string& task_config_path) {
         return false;
     }
 
-    // Setup signal handlers
+    // 5. Setup signal handlers (fast operation)
     setupSignalHandlers();
 
-    INFO_LOG("TaskRunner initialized successfully");
+    INFO_LOG("TaskRunner initialized (deferred init enabled - communicator/logger/workload will be initialized in first job)");
     return true;
 }
 
@@ -119,15 +69,77 @@ void TaskRunner::run() {
     INFO_LOG("Starting task execution loop: %s", task_config_.name.c_str());
     running_ = true;
     current_cycle_ = 0;
+    bool first_cycle = true;
+
+    // ===== Pre-loop: Create minimal workload for arrival time recording =====
+    // Create workload with minimal initialization (only for calculateArrivalTime)
+    workload_ = TaskFactory::createWorkload(task_config_);
+    if (!workload_) {
+        ERROR_LOG("Failed to create workload");
+        return;
+    }
+
+    // Initialize workload with minimal config (no communicator/logger yet)
+    if (!workload_->initialize(task_config_)) {
+        ERROR_LOG("Failed to initialize workload");
+        return;
+    }
 
     while (!shutdown_requested_ && !signal_received_) {
-        // Wait for next cycle
+        // Wait for next cycle (first cycle returns immediately without sleep)
         if (!scheduler_->waitNextCycle()) {
             WARN_LOG("Scheduler wait failed, exiting");
             break;
         }
 
         current_cycle_++;
+
+        // ===== First cycle: Record arrival time FIRST, then deferred init =====
+        if (first_cycle) {
+            // Record arrival time immediately (before any heavy initialization)
+            workload_->recordArrivalTime();
+
+            INFO_LOG("First job: performing deferred initialization after arrival time recorded");
+
+            // 1. Create and initialize communicator
+            communicator_ = TaskFactory::createCommunicator(task_config_.communication);
+            if (!communicator_) {
+                ERROR_LOG("Failed to create communicator");
+                break;
+            }
+
+            auto shm_comm = dynamic_cast<SHMCommunicator*>(communicator_.get());
+            if (shm_comm) {
+                shm_comm->setTaskName(task_config_.name);
+            }
+
+            if (!communicator_->initialize(task_config_.communication)) {
+                ERROR_LOG("Failed to initialize communicator");
+                break;
+            }
+
+            // 2. Create logger
+            LoggingConfig log_config;
+            log_config.task_name = task_config_.name;
+            log_config.logger_ip = Utils::getEnvironmentVariable("LOGGER_IP", "127.0.0.1");
+            log_config.logger_port = Utils::getEnvironmentVariableAsInt("LOGGER_PORT", 9999);
+            log_config.log_base_path = Utils::getEnvironmentVariable("LOG_BASE_PATH", "logs/");
+            log_config.enable_async = Utils::getEnvironmentVariableAsInt("ENABLE_ASYNC_LOGGING", 1) != 0;
+
+            logger_ = TaskFactory::createLogger(log_config);
+            if (!logger_) {
+                ERROR_LOG("Failed to create logger");
+                break;
+            }
+
+            // 3. Set communicator and logger to workload
+            workload_->setCommunicator(communicator_);
+            workload_->setLogger(logger_);
+
+            INFO_LOG("Deferred initialization completed successfully");
+            first_cycle = false;
+        }
+        // ===== End of first cycle initialization =====
 
         // Execute workload
         try {

@@ -61,6 +61,22 @@ data:
   planner.hyperperiod: "13200"
   dasm.hyperperiod: "13200"
 
+  # ============================================
+  # Task Initialization Latency (microseconds) [v3.0]
+  # ============================================
+  # Hook이 T0 - epsilon_t 시점까지 sleep하기 위한 값
+  # Container 시작 후 application이 초기화하는데 걸리는 시간
+
+  detection.init-latency: "500"
+  lidar-grabber.init-latency: "500"
+  localization.init-latency: "500"
+  ekf.init-latency: "500"
+  canbus-polling.init-latency: "500"
+  sfm.init-latency: "500"
+  lane.init-latency: "500"
+  planner.init-latency: "500"
+  dasm.init-latency: "500"
+
 # ============================================
 # 설명
 # ============================================

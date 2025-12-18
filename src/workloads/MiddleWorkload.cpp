@@ -10,8 +10,7 @@
 #include <string>
 
 MiddleWorkload::MiddleWorkload()
-    : task_sequence_(0), first_task_recorded_(false),
-      should_stop_(false), iteration_count_(0) {
+    : task_sequence_(0), first_task_recorded_(false) {
     std::memset(&first_task_start_, 0, sizeof(first_task_start_));
 }
 
@@ -29,6 +28,16 @@ bool MiddleWorkload::initialize(const TaskConfig& config) {
 
     DEBUG_LOG_COUT << "[MiddleWorkload] Initialized: " << config_.name << std::endl;
     return true;
+}
+
+void MiddleWorkload::recordArrivalTime() {
+    // Record first task start time immediately (before any deferred init)
+    if (!first_task_recorded_) {
+        clock_gettime(CLOCK_MONOTONIC, &first_task_start_);
+        first_task_recorded_ = true;
+        DEBUG_LOG_COUT << "[" << config_.name << "] First arrival time recorded: "
+                  << (Utils::timespecToMicroseconds(first_task_start_) / 1000.0) << " ms" << std::endl;
+    }
 }
 
 void MiddleWorkload::execute() {
@@ -125,12 +134,8 @@ void MiddleWorkload::executeSimulationPhases() {
 }
 
 uint64_t MiddleWorkload::calculateArrivalTime() {
-    struct timespec current_time;
-    clock_gettime(CLOCK_MONOTONIC, &current_time);
-    if (!first_task_recorded_) {
-        first_task_start_ = current_time;
-        first_task_recorded_ = true;
-    }
+    // first_task_start_ should already be set by recordArrivalTime() in first job
+    // For subsequent jobs, just calculate based on the recorded base time
     return Utils::calculateDeterministicArrivalTime(
         Utils::timespecToMicroseconds(first_task_start_),
         task_sequence_ + 1,
@@ -186,47 +191,4 @@ uint64_t MiddleWorkload::getCurrentTimeMicroseconds() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
-}
-void MiddleWorkload::run(uint64_t max_iterations) {
-    scheduler_ = std::make_shared<FIFOScheduler>();
-
-    SchedulingConfig sched_config;
-    sched_config.period_ms = config_.period_ms;
-    sched_config.priority = 99;
-    sched_config.offset_for_phase_ms = config_.offset_for_phase_ms;
-    sched_config.hyper_period_ms = config_.hyper_period_ms;
-    sched_config.sched_type = config_.sched_type;
-
-    if (!scheduler_->initialize(sched_config)) {
-        DEBUG_LOG_CERR << "[" << config_.name << "] Failed to initialize scheduler" << std::endl;
-        return;
-    }
-
-    DEBUG_LOG_COUT << "[" << config_.name << "] Starting periodic execution loop..." << std::endl;
-
-    iteration_count_ = 0;
-    should_stop_ = false;
-
-    while (!should_stop_) {
-        if (!scheduler_->waitNextCycle()) {
-            DEBUG_LOG_CERR << "[" << config_.name << "] Scheduler wait failed" << std::endl;
-            break;
-        }
-
-        execute();
-        iteration_count_++;
-
-        if (max_iterations > 0 && iteration_count_ >= max_iterations) {
-            DEBUG_LOG_COUT << "[" << config_.name << "] Reached max iterations (" 
-                      << max_iterations << ")" << std::endl;
-            break;
-        }
-    }
-
-    DEBUG_LOG_COUT << "[" << config_.name << "] Stopped after " 
-              << iteration_count_ << " iterations" << std::endl;
-}
-
-void MiddleWorkload::stop() {
-    should_stop_ = true;
 }
