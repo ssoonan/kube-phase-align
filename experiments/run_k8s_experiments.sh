@@ -3,17 +3,23 @@
 # =========================================
 # K8s Experiment Runner
 # =========================================
+# Phase Daemon Integration:
+#   - Phase daemon is ALWAYS deployed
+#   - --in-phase: Install NRI plugin + set all phase offsets to 0
+#   - Default:    NO NRI plugin (phase daemon runs but cannot communicate with tasks)
+#
 # Supports two scenarios:
 #   1. Quick Deployment: Deploy all tasks at once, run, delete tasks only
 #   2. K3s Cluster Restart: Full cluster restart between each run
 #
 # Usage: sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10
+#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --in-phase
 #        sudo ./experiments/run_k8s_experiments.sh --scenario 1,2 --nums 10
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 2 --nums 5
 #
 # Arguments:
-#   --scenario: Comma-separated scenario numbers (1, 2, or 1,2)
-#   --nums:     Number of experiment runs per scenario (default: 10)
+#   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
+#   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
+#   --in-phase              Install NRI plugin & set all phase offsets to 0 (optional)
 
 set -e
 
@@ -25,6 +31,8 @@ set -e
 # Base directory
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 K8S_DIR="$BASE_DIR/deployment/k8s"
+PHASE_SYSTEM_DIR="$BASE_DIR/phase-system"
+PHASE_HOOKS_DIR="$PHASE_SYSTEM_DIR/hooks"
 EXPERIMENTS_BASE_DIR="$BASE_DIR/experiments"
 HOST_LOGS_DIR="$BASE_DIR/logs/k8s"
 NAMESPACE="rtacc"
@@ -36,8 +44,9 @@ EXPERIMENTS_DIR=""
 SCENARIOS=""
 NUM_RUNS=10
 EXEC_TIME=120
-ENABLE_PHASE_DAEMON=false
+ENABLE_PHASE_DAEMON=true
 IN_PHASE=false
+INSTALL_NRI_PLUGIN=false
 
 # Core assignments
 declare -A CORE_ASSIGNMENTS=(
@@ -59,19 +68,22 @@ declare -A CORE_ASSIGNMENTS=(
 
 print_usage() {
     cat << EOF
-Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--phase-daemon] [--in-phase]
+Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--in-phase]
 
 Arguments:
   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
-  --phase-daemon          Enable Phase Daemon deployment (optional)
-  --in-phase              Set all phase offsets to 0 (for in-phase experiments) (optional)
+  --in-phase              Install NRI plugin & set all phase offsets to 0 (optional)
+
+Behavior:
+  - Default (no options): Deploy phase daemon WITHOUT NRI plugin (no communication)
+  - --in-phase:          Deploy phase daemon WITH NRI plugin + set phase offsets to 0
 
 Examples:
   sudo $0 --scenario 1 --nums 10
   sudo $0 --scenario 2 --nums 5
-  sudo $0 --scenario 1,2 --nums 20 --phase-daemon
-  sudo $0 --scenario 1 --nums 10 --phase-daemon --in-phase
+  sudo $0 --scenario 1,2 --nums 20
+  sudo $0 --scenario 1 --nums 10 --in-phase
 
 Scenarios:
   1: Quick Deployment - Deploy all tasks once per run
@@ -110,12 +122,9 @@ while [[ $# -gt 0 ]]; do
             NUM_RUNS="$2"
             shift 2
             ;;
-        --phase-daemon)
-            ENABLE_PHASE_DAEMON=true
-            shift
-            ;;
         --in-phase)
             IN_PHASE=true
+            INSTALL_NRI_PLUGIN=true
             shift
             ;;
         *)
@@ -139,6 +148,57 @@ for scenario in $(echo "$SCENARIOS" | tr ',' ' '); do
 done
 
 # =========================================
+# NRI Plugin Management Functions
+# =========================================
+
+build_and_install_nri_plugin() {
+    log_info "Building and installing NRI phase hook plugin..."
+
+    # Check if phase-system directory exists
+    if [ ! -d "$PHASE_HOOKS_DIR" ]; then
+        log_error "Phase hooks directory not found: $PHASE_HOOKS_DIR"
+        return 1
+    fi
+
+    # Change to phase-system/hooks directory
+    pushd "$PHASE_HOOKS_DIR" > /dev/null
+
+    # Build NRI plugin
+    log_info "Building NRI plugin binary..."
+    if ! go build -o 01-nri-phase-hook main.go; then
+        log_error "Failed to build NRI plugin"
+        popd > /dev/null
+        return 1
+    fi
+
+    # Install NRI plugin
+    log_info "Installing NRI plugin to /opt/nri/plugins/..."
+    sudo mkdir -p /opt/nri/plugins
+    sudo systemctl stop k3s || true
+    sudo systemctl stop containerd || true
+    sudo cp 01-nri-phase-hook /opt/nri/plugins/
+    sudo systemctl restart k3s || true
+    sudo systemctl restart containerd || true
+
+    popd > /dev/null
+    log_success "NRI plugin built and installed"
+    return 0
+}
+
+delete_nri_plugin() {
+    log_info "Deleting NRI phase hook plugin..."
+
+    if [ -f "/opt/nri/plugins/01-nri-phase-hook" ]; then
+        sudo rm -f /opt/nri/plugins/01-nri-phase-hook
+        log_success "NRI plugin deleted"
+    else
+        log_warn "NRI plugin not found at /opt/nri/plugins/01-nri-phase-hook"
+    fi
+
+    return 0
+}
+
+# =========================================
 # Cleanup Handler
 # =========================================
 
@@ -155,13 +215,11 @@ cleanup() {
     # Delete logger
     kubectl delete deployment logger -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
 
-    # Delete phase-daemon (if deployed)
-    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
-        log_info "Deleting Phase Daemon resources..."
-        kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-        kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-        kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
-    fi
+    # Delete phase-daemon resources (always deployed)
+    log_info "Deleting Phase Daemon resources..."
+    kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+    kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
 
     # Delete services
     kubectl delete service -n $NAMESPACE --all --ignore-not-found=true 2>/dev/null || true
@@ -198,6 +256,20 @@ trap cleanup SIGINT SIGTERM
 setup_infrastructure() {
     log_info "Setting up K8s infrastructure..."
 
+    # Handle NRI plugin based on options
+    if [ "$INSTALL_NRI_PLUGIN" = true ]; then
+        log_info "Building and installing NRI plugin..."
+        if ! build_and_install_nri_plugin; then
+            log_error "Failed to build/install NRI plugin"
+            return 1
+        fi
+    else
+        log_info "Deleting NRI plugin (phase daemon will NOT communicate)..."
+        delete_nri_plugin || true
+    fi
+
+    sleep 2
+
     # Create namespace
     kubectl apply -f "$K8S_DIR/00-namespace.yaml"
     sleep 1
@@ -213,10 +285,7 @@ setup_infrastructure() {
     kubectl apply -f "$K8S_DIR/15-nri-hooks-pv.yaml"
 
     # Create configmap with dynamic USE_PHASE_DAEMON value
-    local use_phase_daemon_value="0"
-    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
-        use_phase_daemon_value="1"
-    fi
+    local use_phase_daemon_value="1"
 
     # Create temporary configmap with substituted value
     local temp_configmap=$(mktemp)
@@ -420,13 +489,8 @@ run_scenario_1() {
     log_info "Scenario 1: Quick Deployment"
     log_info "========================================"
 
-    # Setup infrastructure (once at the beginning)
+    # Setup infrastructure (includes phase-daemon deployment)
     setup_infrastructure
-
-    # Deploy phase-daemon if enabled (once at the beginning)
-    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
-        deploy_phase_daemon
-    fi
 
     local success_count=0
     local failed_count=0
@@ -542,17 +606,12 @@ run_scenario_2() {
     # Check if infrastructure already exists
     local namespace_exists=$(kubectl get namespace $NAMESPACE 2>/dev/null || echo "")
 
-    # Setup infrastructure if needed
+    # Setup infrastructure if needed (includes phase-daemon deployment)
     if [ -z "$namespace_exists" ]; then
         log_info "Setting up infrastructure..."
         setup_infrastructure
     else
         log_info "Infrastructure already exists, skipping setup..."
-    fi
-
-    # Deploy phase-daemon if enabled (in warmup)
-    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
-        deploy_phase_daemon
     fi
 
     # Warmup: Deploy everything once
@@ -655,13 +714,9 @@ main() {
 
     # Add suffix based on options
     if [ "$IN_PHASE" = true ]; then
-        experiment_name="${experiment_name}_in-phase"
-    elif [ "$ENABLE_PHASE_DAEMON" = true ] && [ "$IN_PHASE" = true ]; then
-        experiment_name="${experiment_name}_phase-daemon_in-phase"
-    elif [ "$ENABLE_PHASE_DAEMON" = true ]; then
-        experiment_name="${experiment_name}_phase-daemon"
+        experiment_name="${experiment_name}_phase-daemon_with-nri_in-phase"
     else
-        experiment_name="${experiment_name}_no-phase"
+        experiment_name="${experiment_name}_phase-daemon_no-nri"
     fi
 
     EXPERIMENTS_DIR="$EXPERIMENTS_BASE_DIR/$experiment_name"
@@ -672,7 +727,8 @@ main() {
     log_info "Scenarios: $SCENARIOS"
     log_info "Runs per scenario: $NUM_RUNS"
     log_info "Execution time per run: ${EXEC_TIME}s"
-    log_info "Phase Daemon: $ENABLE_PHASE_DAEMON"
+    log_info "Phase Daemon: Enabled (Always)"
+    log_info "NRI Plugin: $( [ "$INSTALL_NRI_PLUGIN" = true ] && echo "Installed" || echo "Not Installed" )"
     log_info "In-Phase Mode: $IN_PHASE"
     log_info "Results directory: $EXPERIMENTS_DIR"
     log_info "========================================"
@@ -715,13 +771,11 @@ main() {
     delete_task_deployments
     kubectl delete deployment logger -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
 
-    # Delete phase-daemon resources if enabled
-    if [ "$ENABLE_PHASE_DAEMON" = true ]; then
-        log_info "Cleaning up Phase Daemon resources..."
-        kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-        kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-        kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
-    fi
+    # Delete phase-daemon resources (always deployed)
+    log_info "Cleaning up Phase Daemon resources..."
+    kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+    kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
 
     kubectl delete configmap global-env -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
     kubectl delete pvc rtacc-config-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
