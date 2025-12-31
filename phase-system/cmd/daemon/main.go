@@ -370,11 +370,15 @@ func (d *PhaseDaemon) handleClient(conn net.Conn) {
 	// Calculate activation time (T0)
 	tvSec, tvNsec := d.calculateActivationTime(phaseOffsetUs, periodMs, hyperperiodMs)
 
-	// Send response
-	response := protocol.NewPhaseDaemonResponse(tvSec, tvNsec)
+	// Convert phase offset to nanoseconds
+	phaseOffsetNs := uint64(phaseOffsetUs) * 1000
+
+	// Send response with phase offset
+	response := protocol.NewPhaseDaemonResponse(tvSec, tvNsec, phaseOffsetNs)
 	d.sendResponse(conn, response)
 
-	log.Printf("Task %s: T0 = %d.%09d (sec.nsec)\n", taskName, tvSec, tvNsec)
+	log.Printf("Task %s: T0 = %d.%09d (sec.nsec), Phase offset = %d us (%d ns)\n",
+		taskName, tvSec, tvNsec, phaseOffsetUs, phaseOffsetNs)
 }
 
 // calculateActivationTime calculates the T0 (first activation time) for a task.
@@ -433,7 +437,7 @@ func (d *PhaseDaemon) calculateActivationTime(phaseOffsetUs int, periodMs int, h
 // sendResponse sends a response over the connection
 func (d *PhaseDaemon) sendResponse(conn net.Conn, response *protocol.PhaseDaemonResponse) {
 	// Serialize response to binary format
-	// Response structure: tvSec (8) + tvNsec (8) + status (4) + reserved (4) = 24 bytes
+	// Response structure: tvSec (8) + tvNsec (8) + status (4) + reserved (4) + phase (8) = 32 bytes
 	buf := make([]byte, protocol.ResponseSize)
 
 	// Pack binary (little-endian)
@@ -441,6 +445,7 @@ func (d *PhaseDaemon) sendResponse(conn net.Conn, response *protocol.PhaseDaemon
 	copy(buf[8:16], toBytes(response.TvNsec))
 	copy(buf[16:20], toBytes(uint32(response.Status)))
 	copy(buf[20:24], toBytes(response.Reserved))
+	copy(buf[24:32], toBytes(response.Phase))
 
 	if _, err := conn.Write(buf); err != nil {
 		log.Printf("Error writing response: %v\n", err)

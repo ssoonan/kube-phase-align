@@ -32,6 +32,9 @@
 // Thread-local storage: track whether phase alignment has been performed
 static __thread bool phase_aligned = false;
 
+// Thread-local storage: store phase offset in nanoseconds for subsequent calls
+static __thread uint64_t stored_phase_offset_ns = 0;
+
 // Original clock_nanosleep function pointer
 typedef int (*clock_nanosleep_fn)(clockid_t, int, const struct timespec *, struct timespec *);
 static clock_nanosleep_fn original_clock_nanosleep = NULL;
@@ -46,10 +49,10 @@ static pthread_once_t init_once = PTHREAD_ONCE_INIT;
 static void init_original_function(void) {
     original_clock_nanosleep = (clock_nanosleep_fn)dlsym(RTLD_NEXT, "clock_nanosleep");
     if (!original_clock_nanosleep) {
-        fprintf(stderr, "[PhaseHook] FATAL: dlsym(clock_nanosleep) failed: %s\n", dlerror());
+        CRITICAL_LOG("FATAL: dlsym(clock_nanosleep) failed: %s\n", dlerror());
         exit(1);
     }
-    fprintf(stderr, "[PhaseHook] Initialized: original clock_nanosleep found\n");
+    DEBUG_LOG("Initialized: original clock_nanosleep found\n");
 }
 
 /**
@@ -77,36 +80,62 @@ int clock_nanosleep(clockid_t clock_id, int flags,
         // Get task name from environment variable
         const char *task_name = getenv("TASK_NAME");
         if (!task_name) {
-            fprintf(stderr, "[PhaseHook] WARNING: TASK_NAME not set, skipping phase alignment\n");
+            CRITICAL_LOG("WARNING: TASK_NAME not set, skipping phase alignment\n");
             goto call_original;
         }
 
-        fprintf(stderr, "[PhaseHook] First clock_nanosleep() call detected for task: %s\n", task_name);
+        DEBUG_LOG("First clock_nanosleep() call detected for task: %s\n", task_name);
 
-        // Query phase daemon for T0 (target activation time)
+        // Query phase daemon for T0 (target activation time) and phase offset
         struct timespec t0;
-        if (query_phase_daemon(task_name, &t0) != 0) {
-            fprintf(stderr, "[PhaseHook] WARNING: Failed to query phase daemon, skipping alignment\n");
+        uint64_t phase_offset_ns = 0;
+        if (query_phase_daemon(task_name, &t0, &phase_offset_ns) != 0) {
+            CRITICAL_LOG("WARNING: Failed to query phase daemon, skipping alignment\n");
             goto call_original;
         }
 
-        fprintf(stderr, "[PhaseHook] Phase alignment: sleeping until T0=%ld.%09ld\n",
-                t0.tv_sec, t0.tv_nsec);
+        // Store phase offset for subsequent calls
+        stored_phase_offset_ns = phase_offset_ns;
+
+        DEBUG_LOG("Phase alignment: sleeping until T0=%ld.%09ld, stored phase offset=%lu ns\n",
+                t0.tv_sec, t0.tv_nsec, phase_offset_ns);
 
         // Sleep until T0 using absolute time (CLOCK_MONOTONIC)
         int ret = original_clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t0, NULL);
         if (ret != 0) {
             if (ret == EINTR) {
-                fprintf(stderr, "[PhaseHook] WARNING: Phase alignment interrupted\n");
+                DEBUG_LOG("WARNING: Phase alignment interrupted\n");
             } else {
-                fprintf(stderr, "[PhaseHook] WARNING: Phase alignment sleep failed: %s\n", strerror(ret));
+                CRITICAL_LOG("WARNING: Phase alignment sleep failed: %s\n", strerror(ret));
             }
         } else {
-            fprintf(stderr, "[PhaseHook] Phase alignment complete\n");
+            DEBUG_LOG("Phase alignment complete\n");
         }
     }
 
 call_original:
+    // Apply phase offset for TIMER_ABSTIME calls (after first alignment)
+    if (phase_aligned && (flags & TIMER_ABSTIME) && stored_phase_offset_ns > 0 && request != NULL) {
+        // Create adjusted timespec with phase offset
+        struct timespec adjusted_request;
+        adjusted_request.tv_sec = request->tv_sec;
+        adjusted_request.tv_nsec = request->tv_nsec + stored_phase_offset_ns;
+
+        // Handle nanosecond overflow
+        if (adjusted_request.tv_nsec >= 1000000000L) {
+            adjusted_request.tv_sec += adjusted_request.tv_nsec / 1000000000L;
+            adjusted_request.tv_nsec %= 1000000000L;
+        }
+
+        DEBUG_LOG("Applying phase offset: %ld.%09ld -> %ld.%09ld (offset=%lu ns)\n",
+                request->tv_sec, request->tv_nsec,
+                adjusted_request.tv_sec, adjusted_request.tv_nsec,
+                stored_phase_offset_ns);
+
+        // Call original with adjusted time
+        return original_clock_nanosleep(clock_id, flags, &adjusted_request, remain);
+    }
+
     // Call original clock_nanosleep with original parameters
     return original_clock_nanosleep(clock_id, flags, request, remain);
 }
