@@ -20,7 +20,7 @@ import "fmt"
 
 const (
 	// UDS socket path for phase daemon communication
-	PhaseDaemonSocket = "/dev/shm/phase-daemon.sock"
+	PhaseDaemonSocket = "/dev/shm/rtacc/phase-daemon.sock"
 
 	// Request and response sizes (bytes)
 	RequestSize  = 32 // Task name (null-terminated string)

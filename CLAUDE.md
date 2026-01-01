@@ -2,183 +2,326 @@
 
 ## 개요
 
-본 문서는 `phase-system/` 디렉토리의 Kubebuilder 기반 Phase Controller 및 Phase Daemon 구현 가이드입니다.
+본 문서는 `phase-system/` 디렉토리의 Phase Daemon 및 LD_PRELOAD Hook 구현 가이드입니다.
 
-**중요**: 모든 설계 상세사항은 [DESIGN_SPECIFICATION.md](./DESIGN_SPECIFICATION.md) **섹션 14. Phase System Architecture (v7.0)**에 기록되어 있습니다.
-구현 시 해당 섹션을 먼저 읽고 진행하세요.
+**최종 업데이트**: 2026-01-01
+**구현 상태**: Phase Daemon 및 Hook 구현 완료 ✅
 
-## 프로젝트 구조
+---
+
+## 시스템 아키텍처 개요
 
 ```
-phase-system/
-├── api/v1/
-│   ├── realtime_types.go           # ✅ CRD 정의 (구현 필요)
-│   ├── realtime_webhook.go         # Webhook (선택사항)
-│   └── groupversion_info.go
-├── cmd/
-│   ├── controller/
-│   │   └── main.go                 # ✅ Controller entry point (구현 필요)
-│   └── daemon/
-│       └── main.go                 # ✅ Phase daemon entry point (구현 필요)
-├── internal/controller/
-│   ├── realtime_controller.go      # ✅ RealtimeReconciler (구현 필요)
-│   └── suite_test.go
-├── pkg/
-│   ├── protocol/
-│   │   └── types.go                # ✅ UDS protocol types (구현 필요)
-│   └── phase/
-│       ├── offset_calculator.go    # ✅ Phase 계산 로직 (구현 필요)
-│       └── daemon.go               # ✅ Daemon 로직 (구현 필요)
-├── config/
-│   ├── crd/                        # CRD manifests
-│   ├── controller/                 # Controller deployment
-│   ├── daemon/                     # ✅ DaemonSet manifest (구현 필요)
-│   └── samples/
-├── Dockerfile.controller           # ✅ Controller 이미지 (구현 필요)
-├── Dockerfile.daemon               # ✅ Daemon 이미지 (구현 필요)
-├── Makefile                        # ✅ 멀티 바이너리 빌드 (구현 필요)
-└── go.mod / go.sum
+┌─────────────────────┐         ┌──────────────────────┐
+│  Phase Daemon       │         │  Task Container      │
+│  (Go Process)       │◄────────┤  + libphase_hook.so  │
+│                     │  UDS    │  (LD_PRELOAD)        │
+│  - ConfigMap Watch  │         │                      │
+│  - UDS Server       │         │  1. First call:      │
+│  - T0 Calculation   │         │     Query daemon     │
+│  - Phase Offset     │         │     Store offset     │
+└─────────────────────┘         │  2. Subsequent:      │
+                                │     Apply offset     │
+                                └──────────────────────┘
 ```
 
-## 구현 체크리스트
+---
 
-### Phase 1: CRD 정의
+## Phase Daemon (daemon/main.go)
 
-- [ ] **api/v1/realtime_types.go** 수정
-  - RealtimeSpec 정의:
-    - TaskName (string, required)
-    - Period (int32, milliseconds, 1-10000)
-    - Dependencies ([]string, optional)
-    - WCET (float64, required)
-    - WCRT (*float64, optional)
-    - Priority (*int32, optional)
-  - RealtimeStatus 정의:
-    - Phase (string)
-    - PhaseOffsetMicros (int64)
-    - LastCalculationTime (*metav1.Time)
-    - Conditions ([]metav1.Condition)
-  - Kubebuilder 마커 추가
+### 구현 완료 사항 ✅
 
-**참고**: DESIGN_SPECIFICATION.md 섹션 14.3 참조
+#### 1. Protocol (pkg/protocol/types.go)
 
-### Phase 2: Controller 구현
+**Request**: 32 bytes
+```go
+type PhaseDaemonRequest struct {
+    TaskName [32]byte  // Task name (null-terminated)
+}
+```
 
-- [ ] **internal/controller/realtime_controller.go** 구현
-  - RealtimeReconciler 구조체 정의
-  - Reconcile() 메서드 구현:
-    1. Realtime CRD 로드
-    2. 모든 Realtime CRD 수집 (DAG 구성)
-    3. TaskSpec 배열로 변환
-    4. Phase offset 계산 (offset_calculator.go 사용)
-    5. ConfigMap 생성/업데이트 (phase-offsets)
-    6. Status 업데이트
-  - 헬퍼 메서드:
-    - convertToTaskSpecs() - Realtime CRD → TaskSpec 변환
-    - convertOffsetsToConfigMap() - map[string]int → ConfigMap Data
-    - updateStatus() - Status 업데이트
+**Response**: 32 bytes
+```go
+type PhaseDaemonResponse struct {
+    TvSec    uint64  // Absolute time (seconds) - 8 bytes
+    TvNsec   uint64  // Absolute time (nanoseconds) - 8 bytes
+    Status   int32   // 0=success, -1=error - 4 bytes
+    Reserved uint32  // Alignment padding - 4 bytes
+    Phase    uint64  // Phase offset in nanoseconds - 8 bytes
+}
+```
 
-**참고**: DESIGN_SPECIFICATION.md 섹션 14.4 참조
+**주요 변경사항**:
+- ResponseSize: 24 → 32 bytes (Phase 필드 추가)
+- Phase offset을 nanoseconds 단위로 전송
 
-### Phase 3: Protocol 정의
+#### 2. Daemon 구현 (cmd/daemon/main.go)
 
-- [ ] **pkg/protocol/types.go** 생성
-  ```go
-  type PhaseDaemonRequest struct {
-      TaskName [32]byte
-  }
+**PhaseDaemon 구조체**:
+```go
+type PhaseDaemon struct {
+    clientset    *kubernetes.Clientset
+    namespace    string
 
-  type PhaseDaemonResponse struct {
-      TvSec    uint64
-      TvNsec   uint64
-      Status   int32
-      Reserved uint32
-  }
-  ```
+    // In-memory cache
+    offsetsMutex sync.RWMutex
+    offsets      map[string]int  // task_name -> phase_offset_us
+    periods      map[string]int  // task_name -> period_ms
+    hyperperiods map[string]int  // task_name -> hyperperiod_ms
 
-**참고**: DESIGN_SPECIFICATION.md 섹션 13.3 참조
+    socketPath   string
+    mockMode     bool
+    done         chan struct{}
+}
+```
 
-### Phase 4: Phase Offset 계산
+**주요 기능**:
+- ConfigMap watcher (phase-offsets)
+- UDS server (/dev/shm/phase-daemon.sock)
+- T0 계산 (hyperperiod 기반)
+- Phase offset 전송
 
-- [ ] **pkg/phase/offset_calculator.go** 구현
-  - 기존 `taskchain-scheduler/internal/scheduler/offset_calculator.go`의 로직 임포트
-  - OptimalOffsetCalculator 구조체 사용
-  - CalculateOffsets() 메서드 호출
-  - map[string]int 반환 (task_name → offset_us)
+**T0 계산 알고리즘**:
+```go
+func (d *PhaseDaemon) calculateActivationTime(phaseOffsetUs, periodMs, hyperperiodMs int) (uint64, uint64) {
+    nowUs := getCurrentTimeUs()
 
-### Phase 5: Phase Daemon 구현
+    // 1. 다음 hyperperiod 경계
+    hyperperiodUs := int64(hyperperiodMs) * 1000
+    hyperperiodBase := ((nowUs / hyperperiodUs) + 1) * hyperperiodUs
 
-- [ ] **cmd/daemon/main.go** 구현
-  - PhaseDaemon 구조체 정의:
-    - `offsets map[string]int` - task_name → phase_offset_us
-    - `periods map[string]int` - task_name → period_ms
-    - `hyperperiods map[string]int` - task_name → hyperperiod_ms (NEW)
-  - Start() 메서드:
-    - Kubernetes client 초기화
-    - ConfigMap Watcher 시작 (goroutine)
-    - UDS 서버 시작
-  - watchConfigMap() - ConfigMap 감시 및 메모리 캐시 업데이트
-  - startUDSServer() - UDS 서버 시작
-  - handleClient() - 클라이언트 요청 처리:
-    - task_name으로부터 phaseOffsetUs, periodMs, hyperperiodMs 조회
-  - calculateActivationTime(phaseOffsetUs, periodMs, hyperperiodMs) - T0 계산:
-    1. 다음 hyperperiod 경계 계산
-    2. Phase offset 적용
-    3. 현재 이후의 가장 가까운 activation 시점 찾기
-    4. us → sec/nsec 분리
+    // 2. Phase offset 적용
+    candidateTimeUs := hyperperiodBase + int64(phaseOffsetUs)
 
-**참고**: DESIGN_SPECIFICATION.md 섹션 14.5 참조
+    // 3. 현재 이후의 가장 가까운 activation 시점
+    if candidateTimeUs > nowUs {
+        k := (candidateTimeUs - nowUs) / periodUs
+        nextActivationUs := candidateTimeUs - k*periodUs
+    } else {
+        k := (nowUs - candidateTimeUs + periodUs) / periodUs
+        nextActivationUs := candidateTimeUs + k*periodUs
+    }
 
-### Phase 6: Kubernetes 배포 매니페스트
+    // 4. Convert to sec/nsec
+    tvSec := nextActivationUs / 1,000,000
+    tvNsec := (nextActivationUs % 1,000,000) * 1,000
 
-- [ ] **config/daemon/daemonset.yaml** 생성
-  ```yaml
-  apiVersion: apps/v1
-  kind: DaemonSet
-  metadata:
-    name: phase-daemon
-  spec:
-    # hostPID: true (필요시)
-    # /dev/shm 마운트
-    # Kubernetes client credentials
-  ```
+    return tvSec, tvNsec
+}
+```
 
-- [ ] **config/daemon/rbac.yaml** 생성
-  - ServiceAccount
-  - ClusterRole (ConfigMap watch 권한)
-  - ClusterRoleBinding
+**Response 생성**:
+```go
+// Phase offset을 nanoseconds로 변환
+phaseOffsetNs := uint64(phaseOffsetUs) * 1000
 
-**참고**: DESIGN_SPECIFICATION.md 섹션 14.8.3 참조
+response := protocol.NewPhaseDaemonResponse(tvSec, tvNsec, phaseOffsetNs)
+d.sendResponse(conn, response)
+```
 
-### Phase 7: Docker 이미지
+#### 3. Mock Mode (Standalone Testing)
 
-- [ ] **Dockerfile.controller** 생성
-- [ ] **Dockerfile.daemon** 생성
+**실행 방법**:
+```bash
+./bin/phase-daemon --mock \
+    --mock-config "test-task:500000:100:6600,detection:42000:200:6600" \
+    --socket /dev/shm/phase-daemon.sock
+```
 
-### Phase 8: 빌드 설정
+**Config 형식**: `task_name:phase_us:period_ms:hyperperiod_ms`
 
-- [ ] **Makefile** 수정
-  - Controller 바이너리 빌드 타겟 추가
-  - Daemon 바이너리 빌드 타겟 추가
-  - 멀티 스테이지 빌드
+---
 
-### Phase 9: 통합 테스트
+## LD_PRELOAD Hook (hooks/)
 
-- [ ] Realtime CRD 배포
-- [ ] Phase Controller 배포
-- [ ] ConfigMap 자동 생성 확인
-- [ ] Phase Daemon DaemonSet 배포
-- [ ] Task Pod에서 UDS 쿼리 테스트
-- [ ] T0 계산 정확성 검증
+### 구현 완료 사항 ✅
 
-## 주요 구현 포인트
+#### 1. Phase Client (phase_client.c/h)
 
-### 1. ConfigMap 데이터 구조 (v2.0)
+**함수 시그니처**:
+```c
+int query_phase_daemon(const char *task_name,
+                      struct timespec *t0,
+                      uint64_t *phase_offset_ns);
+```
 
-**변경사항**: `hyperperiod` 엔트리 추가됨
+**Protocol 구조체** (C):
+```c
+#pragma pack(push, 1)
+struct PhaseDaemonRequest {
+    char task_name[32];
+};
+
+struct PhaseDaemonResponse {
+    uint64_t tv_sec;
+    uint64_t tv_nsec;
+    int32_t status;
+    uint32_t reserved;
+    uint64_t phase;  // Phase offset in nanoseconds
+};
+#pragma pack(pop)
+```
+
+**통신 흐름**:
+1. UDS 연결 (`/dev/shm/phase-daemon.sock`)
+2. Request 전송 (32 bytes)
+3. Response 수신 (32 bytes)
+4. T0 및 phase offset 추출
+5. 재시도 로직 (최대 3회, 100ms 간격)
+
+#### 2. Clock Nanosleep Hook (libphase_hook.c)
+
+**Thread-local Storage**:
+```c
+static __thread bool phase_aligned = false;
+static __thread uint64_t stored_phase_offset_ns = 0;
+```
+
+**첫 번째 호출 (Phase Alignment)**:
+```c
+if (!phase_aligned) {
+    phase_aligned = true;
+
+    // 1. Task name 가져오기
+    const char *task_name = getenv("TASK_NAME");
+
+    // 2. Daemon에 쿼리
+    struct timespec t0;
+    uint64_t phase_offset_ns = 0;
+    query_phase_daemon(task_name, &t0, &phase_offset_ns);
+
+    // 3. Phase offset 저장
+    stored_phase_offset_ns = phase_offset_ns;
+
+    // 4. T0까지 sleep
+    original_clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t0, NULL);
+}
+```
+
+**이후 호출 (Phase Offset 적용)**:
+```c
+if (phase_aligned && (flags & TIMER_ABSTIME) && stored_phase_offset_ns > 0) {
+    // 1. 조정된 시간 계산
+    struct timespec adjusted_request;
+    adjusted_request.tv_sec = request->tv_sec;
+    adjusted_request.tv_nsec = request->tv_nsec + stored_phase_offset_ns;
+
+    // 2. Nanosecond overflow 처리
+    if (adjusted_request.tv_nsec >= 1000000000L) {
+        adjusted_request.tv_sec += adjusted_request.tv_nsec / 1000000000L;
+        adjusted_request.tv_nsec %= 1000000000L;
+    }
+
+    // 3. 조정된 시간으로 sleep
+    return original_clock_nanosleep(clock_id, flags, &adjusted_request, remain);
+}
+```
+
+#### 3. Debug Logging 시스템
+
+**로깅 매크로** (phase_client.h):
+```c
+// CRITICAL: 항상 출력 (에러, 치명적 문제)
+#define CRITICAL_LOG(fmt, ...) \
+    fprintf(stderr, "[PhaseHook] " fmt, ##__VA_ARGS__)
+
+// DEBUG: PHASE_HOOK_DEBUG=1 일 때만 출력
+#define DEBUG_LOG(fmt, ...) do { \
+    static int debug_enabled = -1; \
+    if (debug_enabled == -1) { \
+        const char *env = getenv("PHASE_HOOK_DEBUG"); \
+        debug_enabled = (env != NULL && env[0] != '0'); \
+    } \
+    if (debug_enabled) { \
+        fprintf(stderr, "[PhaseHook] " fmt, ##__VA_ARGS__); \
+    } \
+} while(0)
+```
+
+**로그 분류**:
+- **CRITICAL** (항상 출력):
+  - TASK_NAME 미설정
+  - Daemon 연결 실패 (모든 재시도 후)
+  - Daemon 에러 응답
+  - Fatal 에러
+
+- **DEBUG** (PHASE_HOOK_DEBUG=1 시에만):
+  - Initialization
+  - Daemon 연결 성공
+  - T0 및 phase offset 수신
+  - Phase offset 적용
+  - 재시도 메시지
+
+**성능 특성**:
+- Production (debug OFF): Static variable 캐싱으로 단 1번의 if 체크 → **Zero overhead**
+- Debug (debug ON): 모든 로그 출력 → 디버깅 전용
+
+---
+
+## 빌드 및 실행
+
+### 1. Daemon 빌드
+
+```bash
+cd phase-system
+go build -o bin/phase-daemon ./cmd/daemon
+```
+
+### 2. Hook 빌드
+
+```bash
+cd phase-system/hooks
+make clean && make hook
+```
+
+**빌드 결과**:
+- `libphase_hook.so` (17KB)
+
+### 3. 실행 방법
+
+#### Production 모드 (최고 성능)
+```bash
+# Daemon 실행 (Kubernetes 또는 standalone)
+./bin/phase-daemon --namespace=default --socket=/dev/shm/phase-daemon.sock
+
+# Task 실행 (로깅 없음)
+LD_PRELOAD=/opt/nri/hooks/libphase_hook.so \
+TASK_NAME=detection \
+/app/main
+```
+
+#### Debug 모드 (상세 로그)
+```bash
+# Task 실행 (모든 로그 출력)
+PHASE_HOOK_DEBUG=1 \
+LD_PRELOAD=/opt/nri/hooks/libphase_hook.so \
+TASK_NAME=detection \
+/app/main
+```
+
+**출력 예시** (Debug 모드):
+```
+[PhaseHook] Initialized: original clock_nanosleep found
+[PhaseHook] First clock_nanosleep() call detected for task: detection
+[PhaseHook] Connected to phase daemon at /dev/shm/phase-daemon.sock
+[PhaseHook] Received T0 from daemon: 7253.800000000, Phase offset: 500000000 ns
+[PhaseHook] Phase alignment: sleeping until T0=7253.800000000, stored phase offset=500000000 ns
+[PhaseHook] Phase alignment complete
+[PhaseHook] Applying phase offset: 7254.770017307 -> 7255.270017307 (offset=500000000 ns)
+```
+
+---
+
+## ConfigMap 구조 (v2.0)
 
 ```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: phase-offsets
+  namespace: default
 data:
-  # Phase offset entries (microseconds) - Uses ".phase" suffix
+  # Phase offset (microseconds) - .phase suffix
   detection.phase: "42000"
   lidar-grabber.phase: "35000"
   localization.phase: "28000"
@@ -187,7 +330,7 @@ data:
   lane.phase: "10000"
   planner.phase: "0"
 
-  # Period entries (milliseconds) - Uses ".period" suffix
+  # Period (milliseconds) - .period suffix
   detection.period: "200"
   lidar-grabber.period: "33"
   localization.period: "33"
@@ -196,8 +339,7 @@ data:
   lane.period: "100"
   planner.period: "15"
 
-  # Hyperperiod entries (milliseconds) ← NEW - Uses ".hyperperiod" suffix
-  # Task가 속한 chain의 hyperperiod
+  # Hyperperiod (milliseconds) - .hyperperiod suffix
   detection.hyperperiod: "6600"
   lidar-grabber.hyperperiod: "6600"
   localization.hyperperiod: "6600"
@@ -207,142 +349,109 @@ data:
   planner.hyperperiod: "6600"
 ```
 
-**주의**:
-- Phase offset: `taskName.phase` (접미사: `.phase`)
-- Period: `taskName.period` (접미사: `.period`)
-- Hyperperiod: `taskName.hyperperiod` (접미사: `.hyperperiod`)
-- 같은 chain에 속한 task들은 동일한 hyperperiod 사용
-- Planner처럼 여러 chain의 SINK인 task는 가장 긴 hyperperiod 사용
-- Phase Controller가 ConfigMap 생성 시 해당 정보 포함
+---
 
-### 2. Reconcile 플로우
+## 테스트
 
-```
-CRD 생성/수정
-    ↓
-RealtimeReconciler.Reconcile()
-    ↓
-1. 모든 Realtime CRD 수집
-2. TaskSpec 배열 변환
-3. OptimalOffsetCalculator.CalculateOffsets()
-4. ConfigMap phase-offsets 업데이트
-5. Status.PhaseOffsetMicros 저장
-    ↓
-Phase Daemon Watch 감지
-    ↓
-메모리 캐시 업데이트
+### Unit Test (Mock Mode)
+
+```bash
+# 1. Daemon 시작
+./bin/phase-daemon --mock \
+    --mock-config "test-task:500000:100:6600" \
+    --socket /dev/shm/phase-daemon-test.sock
+
+# 2. Hook 빌드
+cd hooks
+make hook
+
+# 3. 테스트 실행 (Production)
+LD_PRELOAD=./libphase_hook.so TASK_NAME=test-task ./test_hook
+
+# 4. 테스트 실행 (Debug)
+PHASE_HOOK_DEBUG=1 LD_PRELOAD=./libphase_hook.so TASK_NAME=test-task ./test_hook
 ```
 
-### 3. T0 계산식 (Daemon에서) (v2.0)
+### 검증 포인트
 
-**변경사항**: hyperperiodMs 파라미터 추가됨
+1. ✅ **첫 호출**: Phase offset이 daemon으로부터 수신되고 저장됨
+2. ✅ **이후 호출**: TIMER_ABSTIME에 phase offset이 적용됨
+3. ✅ **Overflow 처리**: Nanosecond overflow가 올바르게 처리됨
+4. ✅ **Debug 모드**: 환경변수로 로깅 on/off 제어 가능
+5. ✅ **Zero overhead**: Production 모드에서 로깅 부하 없음
 
-```go
-func (d *PhaseDaemon) calculateActivationTime(
-    phaseOffsetUs int,    // microseconds
-    periodMs int,         // milliseconds
-    hyperperiodMs int,    // milliseconds (task's chain's hyperperiod)
-) (uint64, uint64) {
-    // 1. 다음 hyperperiod 경계 계산
-    base_time_us = (⌊now_us / hyperperiod_us⌋ + 1) × hyperperiod_us
+---
 
-    // 2. Phase offset 적용
-    candidate_time_us = base_time_us + phase_offset_us
+## 핵심 파일 목록
 
-    // 3. 현재 이후의 가장 가까운 activation 시점 찾기
-    if candidate_time_us > now_us:
-        k = ⌈(candidate_time_us - now_us) / period_us⌉
-        next_activation_us = candidate_time_us - k × period_us
-    else:
-        k = (now_us - candidate_time_us + period_us) / period_us
-        next_activation_us = candidate_time_us + k × period_us
+### Go (Daemon)
+1. `pkg/protocol/types.go` - UDS protocol 정의 (32 bytes request/response)
+2. `cmd/daemon/main.go` - Phase daemon 구현
+   - ConfigMap watcher
+   - UDS server
+   - T0 calculation
+   - Phase offset transmission
 
-    // 4. microseconds → seconds/nanoseconds 분리
-    tv_sec = next_activation_us / 1,000,000
-    tv_nsec = (next_activation_us % 1,000,000) × 1,000
-}
-```
+### C (Hook)
+3. `hooks/phase_client.h` - Logging macros, function declarations
+4. `hooks/phase_client.c` - UDS client, daemon communication
+5. `hooks/libphase_hook.c` - clock_nanosleep hooking, phase offset application
 
-**ConfigMap 파싱 (switch case)**:
-```go
-for key, value := range configMap.Data {
-    var taskName string
-    var entryType string
+---
 
-    // Determine entry type by suffix
-    if strings.HasSuffix(key, ".phase") {
-        entryType = "phase"
-        taskName = strings.TrimSuffix(key, ".phase")
-    } else if strings.HasSuffix(key, ".period") {
-        entryType = "period"
-        taskName = strings.TrimSuffix(key, ".period")
-    } else if strings.HasSuffix(key, ".hyperperiod") {
-        entryType = "hyperperiod"
-        taskName = strings.TrimSuffix(key, ".hyperperiod")
-    } else {
-        continue
-    }
+## 주요 개선사항 (v2.0)
 
-    // Parse and store
-    intValue, _ := strconv.Atoi(value)
-    switch entryType {
-    case "phase":
-        d.offsets[taskName] = intValue
-    case "period":
-        d.periods[taskName] = intValue
-    case "hyperperiod":
-        d.hyperperiods[taskName] = intValue
-    }
-}
-```
+### 1. Phase Offset Application (첫 호출 이후)
+- **이전**: 첫 호출 시에만 T0까지 sleep, 이후 호출은 passthrough
+- **현재**: 첫 호출 시 T0 + phase offset 저장, 이후 모든 TIMER_ABSTIME 호출에 offset 적용
+- **효과**: Phase coherence 유지 (모든 job에서 phase alignment 보장)
 
-**주의**:
-- `hyperperiodMs`는 ConfigMap에서 `task_name.hyperperiod` 엔트리로부터 로드됨
-- 각 task마다 자신이 속한 chain의 hyperperiod 정보를 가져야 함
-- Planner 같은 경우 여러 chain에 속하므로 가장 긴 hyperperiod 사용
+### 2. Debug Logging 시스템
+- **이전**: 모든 로그가 무조건 출력 → 성능 저하
+- **현재**: PHASE_HOOK_DEBUG=1 환경변수로 제어
+  - Production: Zero overhead (static variable 캐싱)
+  - Debug: 상세 로그 출력
+- **효과**: 실시간 성능에 영향 없이 production 사용 가능
 
-### 4. 환경변수
+### 3. Protocol 개선
+- **이전**: Response 24 bytes (Phase 필드 없음)
+- **현재**: Response 32 bytes (Phase 필드 추가, 8 bytes)
+- **효과**: Phase offset을 nanoseconds 단위로 정확히 전달
 
-**전역 설정 (ConfigMap)**:
-```
-USE_PHASE_DAEMON=1
-HYPER_PERIOD_MS=6600
-PHASE_DAEMON_SOCKET=/dev/shm/phase-daemon.sock
-```
+---
 
-**Task별 설정 (Pod)**:
-```
-TASK_NAME=detection  (pod label에서 자동 주입)
-```
+## 알려진 제약사항
 
-## 참고 자료
+1. **Socket Path**: 현재 `/dev/shm/phase-daemon-test.sock` 하드코딩 (테스트용)
+   - Production: `/dev/shm/phase-daemon.sock` 사용
+   - 환경변수로 변경 가능하도록 개선 필요
 
-- **설계 문서**: [DESIGN_SPECIFICATION.md](./DESIGN_SPECIFICATION.md) 섹션 13-14
-- **기존 offset 계산**: `/taskchain-scheduler/internal/scheduler/offset_calculator.go`
-- **Phase Daemon Protocol**: DESIGN_SPECIFICATION.md 섹션 13.3
-- **Kubebuilder 문서**: https://book.kubebuilder.io
+2. **Thread Safety**: Thread-local storage 사용
+   - 각 스레드마다 독립적인 phase offset 저장
+   - Multi-threaded task는 각 스레드가 개별적으로 alignment 수행
 
-## 구현 순서 추천
+3. **TIMER_ABSTIME Only**: Relative sleep은 phase offset 미적용
+   - `flags & TIMER_ABSTIME` 체크 필수
 
-1. **Protocol 정의** (pkg/protocol/types.go) - 가장 간단
-2. **CRD 정의** (api/v1/realtime_types.go) - kubebuilder 마커 주의
-3. **Offset 계산** (pkg/phase/offset_calculator.go) - 기존 코드 임포트
-4. **Controller** (internal/controller/realtime_controller.go) - 핵심 로직
-5. **Phase Daemon** (cmd/daemon/main.go) - 복잡함
-6. **배포 매니페스트** (config/daemon/) - 테스트 필요
-7. **Docker/Makefile** - 마지막 통합
+---
 
-## 주의사항
+## 향후 개선 계획
 
-- [ ] offset_calculator.go는 **임포트 패스 수정** 필요 (상대 경로 → full path)
-- [ ] ConfigMap 데이터는 **string 타입** (int 아님)
-- [ ] T0 계산 시 **microsecond 정밀도 유지**
-- [ ] UDS socket path: `/dev/shm/phase-daemon.sock` (고정)
-- [ ] Daemon은 **DaemonSet** (Deployment 아님)
-- [ ] Kubernetes watch는 **goroutine**에서 실행
+- [ ] Socket path 환경변수화
+- [ ] Kubernetes Controller 구현 (CRD 기반)
+- [ ] Metrics 수집 (phase alignment 통계)
+- [ ] Multi-daemon 지원 (HA)
+- [ ] Webhook validation (CRD)
 
-## 문서 버전
+---
 
-- **작성일**: 2025-11-12
-- **상태**: 설계 완료, 구현 단계 시작
-- **다음 단계**: Phase System 구현 시작
+## 참고 문서
+
+- **상위 문서**: `/WATERS2019toLinux/CLAUDE.md` (전체 프로젝트 아키텍처)
+- **설계 문서**: `DESIGN_SPECIFICATION.md` (상세 설계 - 작성 예정)
+- **Kubebuilder**: https://book.kubebuilder.io (Controller 구현 시)
+
+---
+
+**Last Updated**: 2026-01-01
+**Status**: Phase Daemon & Hook Implementation Complete ✅

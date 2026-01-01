@@ -17,7 +17,7 @@
 #include <sys/un.h>
 
 // Phase daemon socket path (must match daemon configuration)
-#define PHASE_DAEMON_SOCKET "/dev/shm/phase-daemon-test.sock"
+#define PHASE_DAEMON_SOCKET "/dev/shm/rtacc/phase-daemon.sock"
 
 // Retry configuration
 #define MAX_RETRIES 3
