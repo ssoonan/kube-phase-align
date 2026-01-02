@@ -20,7 +20,7 @@ spec:
       containers:
       - name: daemon
         image: ghcr.io/snu-rtos/rtacc:daemon
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Always
         args:
         - "-namespace=rtacc"
         - "-socket=/dev/shm/rtacc/phase-daemon.sock"
