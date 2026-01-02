@@ -87,19 +87,17 @@ void TaskRunner::run() {
 
     while (!shutdown_requested_ && !signal_received_) {
         // Wait for next cycle (first cycle returns immediately without sleep)
-        if (!scheduler_->waitNextCycle()) {
+        uint64_t arrival_time_us = scheduler_->waitNextCycle();
+        if (arrival_time_us == 0) {
             WARN_LOG("Scheduler wait failed, exiting");
             break;
         }
 
         current_cycle_++;
 
-        // ===== First cycle: Record arrival time FIRST, then deferred init =====
+        // ===== First cycle: Deferred initialization =====
         if (first_cycle) {
-            // Record arrival time immediately (before any heavy initialization)
-            workload_->recordArrivalTime();
-
-            INFO_LOG("First job: performing deferred initialization after arrival time recorded");
+            INFO_LOG("First job: performing deferred initialization");
 
             // 1. Create and initialize communicator
             communicator_ = TaskFactory::createCommunicator(task_config_.communication);
@@ -141,9 +139,9 @@ void TaskRunner::run() {
         }
         // ===== End of first cycle initialization =====
 
-        // Execute workload
+        // Execute workload with arrival time from scheduler
         try {
-            workload_->execute();
+            workload_->execute(arrival_time_us);
         } catch (const std::exception& e) {
             ERROR_LOG("Workload execution failed: %s", e.what());
             // Continue execution despite error

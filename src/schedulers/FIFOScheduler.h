@@ -32,7 +32,7 @@ public:
 
     // IScheduler interface implementation
     bool initialize(const SchedulingConfig& config) override;
-    bool waitNextCycle(double offset_ms = 0.0) override;
+    uint64_t waitNextCycle(double offset_ms = 0.0) override;
     void setDeadline(uint64_t deadline_ns) override;
     void setPriority(int priority) override;
     void setCoreAffinity(int core) override;

@@ -135,11 +135,6 @@ int getEnvironmentVariableAsInt(const std::string& var_name, int default_value) 
     }
 }
 
-uint64_t calculateDeterministicArrivalTime(uint64_t base_time_us, uint64_t task_id, int period_ms) {
-    // base_time + (task_id - 1) * period_ms * 1000 (microseconds)
-    return base_time_us + (task_id - 1) * static_cast<uint64_t>(period_ms) * 1000ULL;
-}
-
 uint64_t alignToHyperPeriod(uint64_t current_time_us, int hyper_period_ms, double offset_ms) {
     uint64_t hyper_period_us = static_cast<uint64_t>(hyper_period_ms) * 1000ULL;
     uint64_t offset_us = static_cast<uint64_t>(offset_ms * 1000.0);

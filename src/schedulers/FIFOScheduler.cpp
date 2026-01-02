@@ -31,7 +31,7 @@ bool FIFOScheduler::initialize(const SchedulingConfig& config) {
     return true;
 }
 
-bool FIFOScheduler::waitNextCycle(double offset_ms) {
+uint64_t FIFOScheduler::waitNextCycle(double offset_ms) {
     if (!initialized_) {
         // First cycle: Set current time as T0 (no sleep)
         clock_gettime(CLOCK_MONOTONIC, &first_job_arrival_time_);
@@ -44,7 +44,10 @@ bool FIFOScheduler::waitNextCycle(double offset_ms) {
         initialized_ = true;
         current_cycle_ = 1;
 
-        return true;  // Return immediately without sleep
+        // Convert T0 to microseconds and return
+        uint64_t arrival_time_us = static_cast<uint64_t>(first_job_arrival_time_.tv_sec) * 1000000ULL +
+                                   static_cast<uint64_t>(first_job_arrival_time_.tv_nsec) / 1000ULL;
+        return arrival_time_us;
     }
 
     // Subsequent cycles: Calculate target time and sleep
@@ -71,14 +74,19 @@ bool FIFOScheduler::waitNextCycle(double offset_ms) {
     }
 
     // Sleep until target time (absolute)
+    // 이 부분이 남은 주기까지의 sleep 구현 핵심
     int ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target_time, nullptr);
     if (ret != 0) {
         DEBUG_LOG_CERR << "[FIFOScheduler] clock_nanosleep failed: " << strerror(ret) << std::endl;
-        return false;
+        return 0;  // Return 0 on error
     }
 
     current_cycle_++;
-    return true;
+
+    // Convert target_time (the actual arrival time) to microseconds
+    uint64_t arrival_time_us = static_cast<uint64_t>(target_time.tv_sec) * 1000000ULL +
+                               static_cast<uint64_t>(target_time.tv_nsec) / 1000ULL;
+    return arrival_time_us;
 }
 
 void FIFOScheduler::setDeadline(uint64_t deadline_ns) {

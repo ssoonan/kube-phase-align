@@ -10,9 +10,7 @@
 #include <string>
 
 SourceWorkload::SourceWorkload()
-    : task_sequence_(0),
-      first_task_recorded_(false) {
-    std::memset(&first_task_start_, 0, sizeof(first_task_start_));
+    : task_sequence_(0) {
 }
 
 bool SourceWorkload::initialize(const TaskConfig& config) {
@@ -45,19 +43,8 @@ bool SourceWorkload::initialize(const TaskConfig& config) {
     return true;
 }
 
-void SourceWorkload::recordArrivalTime() {
-    // Record first task start time immediately (before any deferred init)
-    if (!first_task_recorded_) {
-        clock_gettime(CLOCK_MONOTONIC, &first_task_start_);
-        first_task_recorded_ = true;
-        DEBUG_LOG_COUT << "[" << config_.name << "] First arrival time recorded: "
-                  << (Utils::timespecToMicroseconds(first_task_start_) / 1000.0) << " ms" << std::endl;
-    }
-}
-
-void SourceWorkload::execute() {
-    // 1. Calculate deterministic arrival time
-    uint64_t arrival_time_us = calculateArrivalTime();
+void SourceWorkload::execute(uint64_t arrival_time_us) {
+    // arrival_time_us comes from scheduler (no calculation needed)
 
     DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1)
               << " started at " << (arrival_time_us / 1000.0) << " ms" << std::endl;
@@ -141,18 +128,6 @@ void SourceWorkload::executeSimulationPhases() {
             Utils::delay_gpu(ticks, hw_spec.gpu_frequency_hz);
         }
     }
-}
-
-uint64_t SourceWorkload::calculateArrivalTime() {
-    // first_task_start_ should already be set by recordArrivalTime() in first job
-    // For subsequent jobs, just calculate based on the recorded base time
-
-    // Calculate deterministic arrival time: base + (id - 1) * period
-    return Utils::calculateDeterministicArrivalTime(
-        Utils::timespecToMicroseconds(first_task_start_),
-        task_sequence_ + 1,  // task_id starts from 1
-        config_.period_ms
-    );
 }
 
 void SourceWorkload::logIndividualExecution(uint64_t arrival_time_us,
