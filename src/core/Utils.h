@@ -132,15 +132,6 @@ bool hasRealtimeCapabilities();
 int getAvailableCpuCores();
 
 /**
- * @brief Align time to hyper-period boundary
- * @param current_time_us Current time in microseconds
- * @param hyper_period_ms Hyper-period in milliseconds
- * @param offset_ms Phase offset in milliseconds
- * @return Aligned time in microseconds
- */
-uint64_t alignToHyperPeriod(uint64_t current_time_us, int hyper_period_ms, double offset_ms = 0.0);
-
-/**
  * @brief Load hardware specification from hardware.yaml
  *
  * Parses hardware.yaml file to load architecture-specific parameters:

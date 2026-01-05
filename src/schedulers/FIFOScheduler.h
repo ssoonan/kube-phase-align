@@ -32,7 +32,7 @@ public:
 
     // IScheduler interface implementation
     bool initialize(const SchedulingConfig& config) override;
-    uint64_t waitNextCycle(double offset_ms = 0.0) override;
+    uint64_t waitNextCycle() override;
     void setDeadline(uint64_t deadline_ns) override;
     void setPriority(int priority) override;
     void setCoreAffinity(int core) override;
@@ -51,15 +51,7 @@ private:
      * @param offset_ms Phase offset in milliseconds
      * @return Next cycle timespec
      */
-    struct timespec calculateNextCycleTime(double offset_ms);
-
-    /**
-     * @brief Align to hyper-period boundary
-     * @param current_time Current time
-     * @param offset_ms Phase offset
-     * @return Aligned timespec
-     */
-    struct timespec alignToHyperPeriod(const struct timespec& current_time, double offset_ms);
+    struct timespec calculateNextCycleTime();
 
     /**
      * @brief Convert period in milliseconds to nanoseconds

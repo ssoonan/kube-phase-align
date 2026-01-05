@@ -8,14 +8,23 @@ data:
   # Phase Offset Entries (microseconds)
   # ============================================
   # 하이퍼피리어드 경계로부터의 상대 시간 오프셋
-  lidar-grabber.phase: "31400"
-  localization.phase: "373900"
-  ekf.phase: "3600"
-  canbus-polling.phase: "2700"
-  detection.phase: "184500"
-  sfm.phase: "19500"
-  lane.phase: "51700"
-  planner.phase: "7000"
+  # lidar-grabber.phase: "31400"
+  # localization.phase: "373900"
+  # ekf.phase: "3600"
+  # canbus-polling.phase: "2700"
+  # detection.phase: "184500"
+  # sfm.phase: "19500"
+  # lane.phase: "51700"
+  # planner.phase: "7000"
+  # dasm.phase: "0"
+  lidar-grabber.phase: "0"
+  localization.phase: "0"
+  ekf.phase: "0"
+  canbus-polling.phase: "0"
+  detection.phase: "0"
+  sfm.phase: "0"
+  lane.phase: "0"
+  planner.phase: "0"
   dasm.phase: "0"
 
   # ============================================
@@ -61,42 +70,3 @@ data:
   planner.hyperperiod: "13200"
   dasm.hyperperiod: "13200"
 
-  # ============================================
-  # Task Initialization Latency (microseconds) [v3.0]
-  # ============================================
-  # Hook이 T0 - epsilon_t 시점까지 sleep하기 위한 값
-  # Container 시작 후 application이 초기화하는데 걸리는 시간
-
-  detection.init-latency: "500"
-  lidar-grabber.init-latency: "500"
-  localization.init-latency: "500"
-  ekf.init-latency: "500"
-  canbus-polling.init-latency: "500"
-  sfm.init-latency: "500"
-  lane.init-latency: "500"
-  planner.init-latency: "500"
-  dasm.init-latency: "500"
-
-# ============================================
-# 설명
-# ============================================
-#
-# 이 ConfigMap은 Phase Controller가 생성하며,
-# Phase Daemon이 읽어서 메모리 캐시에 로드합니다.
-#
-# Phase Daemon의 T0 계산:
-# 1. task_name으로부터 phase offset, period, hyperperiod 조회
-# 2. calculateActivationTime(phaseOffsetUs, periodMs, hyperperiodMs) 호출
-# 3. 현재 시각 기반 다음 활성화 시점(T0) 계산
-#
-# 예시:
-# - detection task가 T0 요청
-# - Daemon이 (42000, 200, 600) 파라미터로 계산
-# - 결과: timespec 형태의 절대 시간 반환 (tv_sec, tv_nsec)
-#
-# 단위:
-# - phase offset: microseconds (us)
-# - period: milliseconds (ms)
-# - hyperperiod: milliseconds (ms)
-# - T0: seconds + nanoseconds (timespec 형태)
-#

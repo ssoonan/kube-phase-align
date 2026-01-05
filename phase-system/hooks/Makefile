@@ -1,13 +1,11 @@
 # Makefile for Phase Hook System
 #
 # Builds multiple approaches for phase alignment:
-#   1. phase-wrapper            - NRI wrapper approach (argument injection)
-#   2. libphase_hook.so         - LD_PRELOAD approach (clock_nanosleep hooking)
-#   3. libphase_hook_sched.so   - LD_PRELOAD approach (sched_setscheduler hooking)
+#   1. libphase_hook.so         - LD_PRELOAD approach (clock_nanosleep hooking)
+#   2. libphase_hook_sched.so   - LD_PRELOAD approach (sched_setscheduler hooking)
 #
 # Usage:
 #   make              - Build all targets
-#   make wrapper      - Build phase-wrapper only
 #   make hook         - Build libphase_hook.so only
 #   make hook-sched   - Build libphase_hook_sched.so only
 #   make install      - Install to /opt/nri/hooks/ (requires sudo)
@@ -15,11 +13,6 @@
 
 CC = gcc
 CFLAGS = -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE
-
-# Wrapper binary (static linking for portability)
-WRAPPER = phase-wrapper
-WRAPPER_SRC = phase-wrapper.c
-WRAPPER_LDFLAGS = -static
 
 # LD_PRELOAD hook library - clock_nanosleep version (shared library)
 HOOK_LIB = libphase_hook.so
@@ -37,16 +30,7 @@ HOOK_SCHED_LDFLAGS = -shared -ldl -lpthread
 INSTALL_DIR = /opt/nri/hooks
 
 # Default target: build all
-all: $(WRAPPER) $(HOOK_LIB) $(HOOK_SCHED_LIB)
-
-# Wrapper binary
-wrapper: $(WRAPPER)
-
-$(WRAPPER): $(WRAPPER_SRC)
-	@echo "Building $(WRAPPER)..."
-	$(CC) $(CFLAGS) -o $(WRAPPER) $(WRAPPER_SRC) $(WRAPPER_LDFLAGS)
-	@echo "Build complete: $(WRAPPER)"
-	@ls -lh $(WRAPPER)
+all: $(HOOK_LIB) $(HOOK_SCHED_LIB)
 
 # LD_PRELOAD hook library - clock_nanosleep version
 hook: $(HOOK_LIB)
@@ -85,21 +69,38 @@ phase_client_sched.o: phase_client.c phase_client.h
 # Clean build artifacts
 clean:
 	@echo "Cleaning build artifacts..."
-	rm -f $(WRAPPER) $(HOOK_LIB) $(HOOK_SCHED_LIB) *.o
+	rm -f $(HOOK_LIB) $(HOOK_SCHED_LIB) *.o
 
 # Install all targets
-install: $(WRAPPER) $(HOOK_LIB) $(HOOK_SCHED_LIB)
-	@echo "Installing to $(INSTALL_DIR)..."
+install: install-hook install-hook-sched
+
+# Install clock_nanosleep hook only
+install-hook: $(HOOK_LIB)
+	@echo "Installing $(HOOK_LIB) to $(INSTALL_DIR)..."
 	mkdir -p $(INSTALL_DIR)
-	install -m 755 $(WRAPPER) $(INSTALL_DIR)/$(WRAPPER)
 	install -m 755 $(HOOK_LIB) $(INSTALL_DIR)/$(HOOK_LIB)
+	@echo "Installation complete:"
+	@ls -lh $(INSTALL_DIR)/$(HOOK_LIB)
+
+# Install sched_setscheduler hook only
+install-hook-sched: $(HOOK_SCHED_LIB)
+	@echo "Installing $(HOOK_SCHED_LIB) to $(INSTALL_DIR)..."
+	mkdir -p $(INSTALL_DIR)
 	install -m 755 $(HOOK_SCHED_LIB) $(INSTALL_DIR)/$(HOOK_SCHED_LIB)
 	@echo "Installation complete:"
-	@ls -lh $(INSTALL_DIR)/$(WRAPPER) $(INSTALL_DIR)/$(HOOK_LIB) $(INSTALL_DIR)/$(HOOK_SCHED_LIB)
+	@ls -lh $(INSTALL_DIR)/$(HOOK_SCHED_LIB)
 
-# Uninstall
-uninstall:
-	@echo "Removing installed files..."
-	rm -f $(INSTALL_DIR)/$(WRAPPER) $(INSTALL_DIR)/$(HOOK_LIB)
+# Uninstall all
+uninstall: uninstall-hook uninstall-hook-sched
 
-.PHONY: all wrapper hook clean install uninstall
+# Uninstall clock_nanosleep hook only
+uninstall-hook:
+	@echo "Removing $(HOOK_LIB)..."
+	rm -f $(INSTALL_DIR)/$(HOOK_LIB)
+
+# Uninstall sched_setscheduler hook only
+uninstall-hook-sched:
+	@echo "Removing $(HOOK_SCHED_LIB)..."
+	rm -f $(INSTALL_DIR)/$(HOOK_SCHED_LIB)
+
+.PHONY: all hook hook-sched clean install install-hook install-hook-sched uninstall uninstall-hook uninstall-hook-sched

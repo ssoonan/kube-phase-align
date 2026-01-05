@@ -31,7 +31,7 @@ bool FIFOScheduler::initialize(const SchedulingConfig& config) {
     return true;
 }
 
-uint64_t FIFOScheduler::waitNextCycle(double offset_ms) {
+uint64_t FIFOScheduler::waitNextCycle() {
     if (!initialized_) {
         // First cycle: Set current time as T0 (no sleep)
         clock_gettime(CLOCK_MONOTONIC, &first_job_arrival_time_);
@@ -51,7 +51,7 @@ uint64_t FIFOScheduler::waitNextCycle(double offset_ms) {
     }
 
     // Subsequent cycles: Calculate target time and sleep
-    struct timespec target_time = calculateNextCycleTime(0.0);
+    struct timespec target_time = calculateNextCycleTime();
 
     // Check for deadline miss
     struct timespec now;
@@ -70,7 +70,7 @@ uint64_t FIFOScheduler::waitNextCycle(double offset_ms) {
                   << " -> " << new_cycle << std::endl;
 
         current_cycle_ = new_cycle;
-        target_time = calculateNextCycleTime(0.0);
+        target_time = calculateNextCycleTime();
     }
 
     // Sleep until target time (absolute)
@@ -125,7 +125,7 @@ bool FIFOScheduler::setupRealtimeScheduling() {
     return true;
 }
 
-struct timespec FIFOScheduler::calculateNextCycleTime(double offset_ms) {
+struct timespec FIFOScheduler::calculateNextCycleTime() {
     // Calculate target_time = first_job_arrival_time + current_cycle * period_ns
     uint64_t base_ns = (uint64_t)first_job_arrival_time_.tv_sec * 1000000000ULL +
                       first_job_arrival_time_.tv_nsec;
@@ -138,26 +138,6 @@ struct timespec FIFOScheduler::calculateNextCycleTime(double offset_ms) {
     return result;
 }
 
-struct timespec FIFOScheduler::alignToHyperPeriod(const struct timespec& current_time,
-                                                    double offset_ms) {
-    // Convert current time to nanoseconds
-    uint64_t now_ns = (uint64_t)current_time.tv_sec * 1000000000ULL +
-                     current_time.tv_nsec;
-
-    // Ceiling division to next hyper-period boundary
-    uint64_t hyper_period_ns = (uint64_t)config_.hyper_period_ms * 1000000ULL;
-    uint64_t T0_ns = ((now_ns + hyper_period_ns - 1) / hyper_period_ns) * hyper_period_ns;
-
-    // Apply phase offset (convert ms to ns)
-    T0_ns += (uint64_t)(offset_ms * 1000000.0);
-
-    // Convert back to timespec
-    struct timespec result;
-    result.tv_sec = T0_ns / 1000000000ULL;
-    result.tv_nsec = T0_ns % 1000000000ULL;
-
-    return result;
-}
 
 uint64_t FIFOScheduler::periodToNanoseconds(int period_ms) const {
     return (uint64_t)period_ms * 1000000ULL;

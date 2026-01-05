@@ -24,8 +24,6 @@ private:
 
     // Runtime state
     uint64_t task_sequence_;
-    struct timespec first_task_start_;
-    bool first_task_recorded_;
 
     // Output buffer
     std::unique_ptr<TaskDataBuffer> output_buffer_;
@@ -36,8 +34,7 @@ public:
 
     // IWorkload interface implementation
     bool initialize(const TaskConfig& config) override;
-    void recordArrivalTime() override;
-    void execute() override;  // Single execution (for testing)
+    void execute(uint64_t arrival_time_us) override;
     TaskType getType() const override { return TaskType::SOURCE; }
     std::string getName() const override { return config_.name; }
     std::vector<int> getChainIds() const override { return config_.chain_ids; }
@@ -71,12 +68,6 @@ private:
      * @return TaskHeader instance
      */
     TaskHeader createTaskHeader(uint64_t arrival_time_us);
-
-    /**
-     * @brief Calculate deterministic arrival time
-     * @return Arrival time in microseconds
-     */
-    uint64_t calculateArrivalTime();
 
     /**
      * @brief Send output data to all configured targets

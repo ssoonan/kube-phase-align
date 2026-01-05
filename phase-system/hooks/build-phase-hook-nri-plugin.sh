@@ -16,10 +16,8 @@ go build -o 01-nri-phase-hook main.go
 
 sudo mkdir -p /opt/nri/plugins
 sudo systemctl stop k3s
-sudo systemctl stop containerd
 sudo cp 01-nri-phase-hook /opt/nri/plugins/
 sudo systemctl restart k3s
-sudo systemctl restart containerd
 
 echo "Building phase hook nri plugin is done"
 

@@ -42,7 +42,7 @@ public:
      * @param offset_ms Optional phase offset in milliseconds
      * @return Arrival time in microseconds (the absolute time when task woke up)
      */
-    virtual uint64_t waitNextCycle(double offset_ms = 0.0) = 0;
+    virtual uint64_t waitNextCycle() = 0;
 
     /**
      * @brief Set deadline for SCHED_DEADLINE policy
