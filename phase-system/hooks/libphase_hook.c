@@ -73,8 +73,8 @@ int clock_nanosleep(clockid_t clock_id, int flags,
     // Lazy initialization of original function pointer
     pthread_once(&init_once, init_original_function);
 
-    // Phase alignment logic (only on first call)
-    if (!phase_aligned) {
+    // Phase alignment logic (only on first TIMER_ABSTIME call)
+    if (!phase_aligned && (flags & TIMER_ABSTIME)) {
         phase_aligned = true;
 
         // Get task name from environment variable
@@ -84,7 +84,7 @@ int clock_nanosleep(clockid_t clock_id, int flags,
             goto call_original;
         }
 
-        DEBUG_LOG("First clock_nanosleep() call detected for task: %s\n", task_name);
+        DEBUG_LOG("First TIMER_ABSTIME clock_nanosleep() call detected for task: %s\n", task_name);
 
         // Query phase daemon for T0 (target activation time)
         struct timespec t0;
