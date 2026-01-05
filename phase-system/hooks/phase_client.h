@@ -40,7 +40,10 @@
         debug_enabled = (env != NULL && env[0] != '0'); \
     } \
     if (debug_enabled) { \
-        fprintf(stderr, "[PhaseHook] " fmt, ##__VA_ARGS__); \
+        struct timespec ts; \
+        clock_gettime(CLOCK_MONOTONIC, &ts); \
+        double timestamp_us = ts.tv_sec * 1e6 + ts.tv_nsec / 1e3; \
+        fprintf(stderr, "[%.3f][DEBUG] " fmt, timestamp_us / 1000.0, ##__VA_ARGS__); \
     } \
 } while(0)
 

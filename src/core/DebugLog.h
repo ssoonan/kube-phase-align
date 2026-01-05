@@ -36,6 +36,37 @@ inline double getCurrentTimeMs() {
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
 }
 
+// Timestamped stream helper class
+class TimestampedStream {
+public:
+    explicit TimestampedStream(std::ostream& stream) : stream_(stream), first_(true) {}
+
+    template<typename T>
+    TimestampedStream& operator<<(const T& value) {
+        if (first_) {
+            stream_ << "[" << std::fixed << getCurrentTimeMs() << "][DEBUG] ";
+            first_ = false;
+        }
+        stream_ << value;
+        return *this;
+    }
+
+    // Handle std::endl and other manipulators
+    TimestampedStream& operator<<(std::ostream& (*manip)(std::ostream&)) {
+        if (first_) {
+            stream_ << "[" << std::fixed << getCurrentTimeMs() << "][DEBUG] ";
+            first_ = false;
+        }
+        manip(stream_);
+        first_ = true; // Reset for next line
+        return *this;
+    }
+
+private:
+    std::ostream& stream_;
+    bool first_;
+};
+
 } // namespace DebugLog
 
 #ifdef BUILD_TYPE_DEBUG
@@ -54,8 +85,8 @@ inline double getCurrentTimeMs() {
     fprintf(stderr, "[%.3f][ERROR] " fmt "\n", DebugLog::getCurrentTimeMs(), ##__VA_ARGS__)
 
 // ===== Iostream-style macros (for std::cout/std::cerr replacement) =====
-#define DEBUG_LOG_COUT std::cout
-#define DEBUG_LOG_CERR std::cerr
+#define DEBUG_LOG_COUT DebugLog::TimestampedStream(std::cout)
+#define DEBUG_LOG_CERR DebugLog::TimestampedStream(std::cerr)
 
 #else
 
