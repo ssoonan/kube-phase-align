@@ -258,33 +258,11 @@ cleanup() {
     # Delete logger
     kubectl delete deployment logger -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
 
-    # Delete phase-daemon resources (always deployed)
-    log_info "Deleting Phase Daemon resources..."
-    kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
-
     # Delete services
     kubectl delete service -n $NAMESPACE --all --ignore-not-found=true 2>/dev/null || true
 
     # Delete configmap (our specific configmap)
     kubectl delete configmap global-env -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-
-    # Delete PVCs (our specific ones)
-    kubectl delete pvc rtacc-config-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pvc rtacc-logs-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pvc rtacc-shm-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pvc nri-hooks-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-
-    # Delete PVs (our specific ones)
-    kubectl delete pv rtacc-config-pv --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pv rtacc-logs-pv --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pv rtacc-shm-pv --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pv nri-hooks-pv --ignore-not-found=true 2>/dev/null || true
-
-    # Delete namespace
-    log_info "Deleting namespace..."
-    kubectl delete namespace $NAMESPACE --ignore-not-found=true 2>/dev/null || true
 
     log_success "Cleanup complete"
     exit 1
