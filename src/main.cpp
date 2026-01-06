@@ -36,7 +36,13 @@ void printUsage(const char* program_name) {
     DEBUG_LOG_CERR << "  ENABLE_ASYNC_LOGGING     Enable UDP logging (0|1)\n";
 }
 
+// Global to store main start time for timing measurement
+static struct timespec g_main_start_time;
+
 int main(int argc, char* argv[]) {
+    // Record main entry time
+    Utils::getCurrentTime(g_main_start_time);
+
     // Parse command line arguments
     if (argc < 2) {
         printUsage(argv[0]);
@@ -76,4 +82,9 @@ int main(int argc, char* argv[]) {
 
     INFO_LOG("TaskRunner execution completed");
     return 0;
+}
+
+// Helper function to get main start time (used by TaskRunner)
+const struct timespec& getMainStartTime() {
+    return g_main_start_time;
 }

@@ -174,4 +174,26 @@ void delay_gpu(uint64_t gpu_ticks, uint64_t gpu_frequency_hz);
  */
 uint32_t calculateTaskId(const std::string& task_name);
 
+/**
+ * @brief Log timing information with elapsed time
+ *
+ * Formats and logs timing information with a description and elapsed microseconds.
+ * Output example: "[TIMING] Description: 1234.56 us"
+ *
+ * @param description Timing description (e.g., "main→TaskRunner")
+ * @param elapsed_us Elapsed time in microseconds
+ */
+void logTiming(const std::string& description, double elapsed_us);
+
+/**
+ * @brief Log timing checkpoint with elapsed time since reference time
+ *
+ * Calculates and logs the time difference between reference time and current time.
+ * Output example: "[TIMING] Checkpoint Name: 5678.90 us"
+ *
+ * @param checkpoint_name Name of the checkpoint (e.g., "initialization_complete")
+ * @param reference_time Reference timespec to calculate from
+ */
+void logTimingCheckpoint(const std::string& checkpoint_name, const struct timespec& reference_time);
+
 } // namespace Utils

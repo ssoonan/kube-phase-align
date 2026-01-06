@@ -7,6 +7,9 @@
 #include <cstring>
 #include <cstdlib>
 
+// Forward declaration: defined in main.cpp
+extern const struct timespec& getMainStartTime();
+
 // Static member initialization
 std::atomic<bool> TaskRunner::signal_received_(false);
 
@@ -85,6 +88,7 @@ void TaskRunner::run() {
         return;
     }
 
+    // First job will occur after this point
     while (!shutdown_requested_ && !signal_received_) {
         // Wait for next cycle (first cycle returns immediately without sleep)
         uint64_t arrival_time_us = scheduler_->waitNextCycle();
@@ -97,6 +101,9 @@ void TaskRunner::run() {
 
         // ===== First cycle: Deferred initialization =====
         if (first_cycle) {
+            // Log timing from main start to first job
+            Utils::logTimingCheckpoint("main→first job", getMainStartTime());
+
             INFO_LOG("First job: performing deferred initialization");
 
             // 1. Create and initialize communicator

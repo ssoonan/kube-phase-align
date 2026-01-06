@@ -195,4 +195,15 @@ uint32_t calculateTaskId(const std::string& task_name) {
     return hash;
 }
 
+void logTiming(const std::string& description, double elapsed_us) {
+    INFO_LOG("[TIMING] %s: %.2f us", description.c_str(), elapsed_us);
+}
+
+void logTimingCheckpoint(const std::string& checkpoint_name, const struct timespec& reference_time) {
+    struct timespec current_time;
+    getCurrentTime(current_time);
+    double elapsed_us = calculateTimeDifference(reference_time, current_time);
+    INFO_LOG("[TIMING] %s: %.2f us", checkpoint_name.c_str(), elapsed_us);
+}
+
 } // namespace Utils
