@@ -28,6 +28,7 @@
 #include <time.h>
 #include <dlfcn.h>
 #include <stdint.h>
+#include <sched.h>
 
 #include "phase_client.h"
 
@@ -81,6 +82,10 @@ static int __libc_start_main_wrapper(
         struct timespec t0;
         uint64_t phase_offset_ns = 0;
 
+        // 3. scheduler syscall for SCHED_FIFO
+        struct sched_param param;
+        param.sched_priority = 50;
+        sched_setscheduler(0, SCHED_FIFO, &param);
         int ret = query_phase_daemon(task_name, &t0, &phase_offset_ns);
 
         if (ret == 0) {
