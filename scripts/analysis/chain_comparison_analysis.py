@@ -4,17 +4,23 @@
 Chain별 Data Age (E2E Latency) 시나리오 비교 스크립트
 
 사용법:
-    python chain_comparison_analysis.py <exp1_dir> <exp2_dir> <exp3_dir>
+    python chain_comparison_analysis.py <exp1_dir> <exp2_dir> [exp3_dir]
 
     exp1_dir: Native-K3S 실험 폴더
     exp2_dir: in-phase 실험 폴더
-    exp3_dir: optimized 실험 폴더
+    exp3_dir: optimized 실험 폴더 (선택사항)
 
 예시:
+    # 3개 시나리오 비교
     python chain_comparison_analysis.py \
         ../../experiments/experiment_20251127_050144_Native-K3S \
         ../../experiments/experiment_20251127_011456_phase-daemon_in-phase \
         ../../experiments/experiment_20251126_212807_phase-daemon
+
+    # 2개 시나리오 비교 (optimized 없을 때)
+    python chain_comparison_analysis.py \
+        ../../experiments/experiment_20251127_050144_Native-K3S \
+        ../../experiments/experiment_20251127_011456_phase-daemon_in-phase
 
 출력:
     - data/chain_comparison/comparison_boxplot_chain_N.png (N=1-5)
@@ -247,8 +253,6 @@ class ChainComparisonAnalyzer:
                 data_list.append(self.data[chain_id][scenario_name])
                 stats_list.append(self.stats[chain_id][scenario_name])
                 labels.append(scenario_name)
-            else:
-                print(f"  ⚠️  Missing data for {scenario_name}, skipping")
 
         if len(data_list) == 0:
             print(f"  ❌ No data available for {chain_name}")
@@ -261,7 +265,7 @@ class ChainComparisonAnalyzer:
         positions = list(range(1, len(data_list) + 1))
         bp = ax.boxplot(data_list, positions=positions, labels=labels, patch_artist=True)
 
-        # 색상 적용
+        # 색상 적용 (비교 개수에 따라 자동 선택)
         colors = ['#1f77b4', '#ff7f0e', '#2ca02c']  # Blue, Orange, Green
         for patch, color in zip(bp['boxes'], colors[:len(data_list)]):
             patch.set_facecolor(color)
@@ -375,29 +379,40 @@ class ChainComparisonAnalyzer:
 def main():
     """Main 함수"""
 
-    if len(sys.argv) != 4:
-        print("Usage: python chain_comparison_analysis.py <exp1_dir> <exp2_dir> <exp3_dir>")
+    if len(sys.argv) < 3 or len(sys.argv) > 4:
+        print("Usage: python chain_comparison_analysis.py <exp1_dir> <exp2_dir> [exp3_dir]")
         print()
         print("Arguments:")
         print("  exp1_dir: Native-K3S experiment folder")
         print("  exp2_dir: in-phase experiment folder")
-        print("  exp3_dir: optimized experiment folder")
+        print("  exp3_dir: optimized experiment folder (optional)")
         print()
-        print("Example:")
+        print("Examples:")
+        print("  # 3개 시나리오 비교")
         print("  python chain_comparison_analysis.py \\")
         print("      experiments/experiment_20251127_050144_Native-K3S \\")
         print("      experiments/experiment_20251127_011456_phase-daemon_in-phase \\")
         print("      experiments/experiment_20251126_212807_phase-daemon")
+        print()
+        print("  # 2개 시나리오 비교 (optimized 없을 때)")
+        print("  python chain_comparison_analysis.py \\")
+        print("      experiments/experiment_20251127_050144_Native-K3S \\")
+        print("      experiments/experiment_20251127_011456_phase-daemon_in-phase")
         sys.exit(1)
 
     # 인자 파싱
     exp_dirs = [
         os.path.abspath(sys.argv[1]),  # Native-K3S
         os.path.abspath(sys.argv[2]),  # in-phase
-        os.path.abspath(sys.argv[3]),  # optimized
     ]
 
-    scenario_names = ['Native-K3S', 'In-phase', 'Proposed']
+    scenario_names = ['Native-K3S', 'In-phase']
+
+    # exp3_dir 처리 (선택사항)
+    if len(sys.argv) == 4:
+        exp_dirs.append(os.path.abspath(sys.argv[3]))  # optimized
+        scenario_names.append('Proposed')
+
     output_dir = 'data/chain_comparison'
 
     # 디렉토리 존재 확인
