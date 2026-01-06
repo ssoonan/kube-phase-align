@@ -16,8 +16,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 
-// Phase daemon socket path (must match daemon configuration)
-#define PHASE_DAEMON_SOCKET "/dev/shm/rtacc/phase-daemon.sock"
+// Phase daemon socket path (can be overridden by PHASE_DAEMON_SOCKET env var)
+#define PHASE_DAEMON_SOCKET_DEFAULT "/dev/shm/rtacc/phase-daemon.sock"
 
 // Retry configuration
 #define MAX_RETRIES 3
@@ -47,6 +47,12 @@ int query_phase_daemon(const char *task_name, struct timespec *t0, uint64_t *pha
         return -1;
     }
 
+    // Get socket path from environment or use default
+    const char *socket_path = getenv("PHASE_DAEMON_SOCKET");
+    if (!socket_path || socket_path[0] == '\0') {
+        socket_path = PHASE_DAEMON_SOCKET_DEFAULT;
+    }
+
     for (int attempt = 0; attempt < MAX_RETRIES; attempt++) {
         // Create Unix domain socket
         int sock = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -59,7 +65,7 @@ int query_phase_daemon(const char *task_name, struct timespec *t0, uint64_t *pha
         struct sockaddr_un addr;
         memset(&addr, 0, sizeof(addr));
         addr.sun_family = AF_UNIX;
-        strncpy(addr.sun_path, PHASE_DAEMON_SOCKET, sizeof(addr.sun_path) - 1);
+        strncpy(addr.sun_path, socket_path, sizeof(addr.sun_path) - 1);
 
         // Connect to daemon
         if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
@@ -69,7 +75,7 @@ int query_phase_daemon(const char *task_name, struct timespec *t0, uint64_t *pha
             goto retry;
         }
 
-        DEBUG_LOG("Connected to phase daemon at %s\n", PHASE_DAEMON_SOCKET);
+        DEBUG_LOG("Connected to phase daemon at %s\n", socket_path);
 
         // Prepare request
         struct PhaseDaemonRequest request;

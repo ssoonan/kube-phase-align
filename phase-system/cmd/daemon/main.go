@@ -48,10 +48,11 @@ type PhaseDaemon struct {
 	namespace string
 
 	// In-memory cache of phase offsets
-	offsetsMutex sync.RWMutex
-	offsets      map[string]int // task_name -> phase_offset_microseconds
-	periods      map[string]int // task_name -> period_milliseconds
-	hyperperiods map[string]int // task_name -> task's chain's hyperperiod_milliseconds
+	offsetsMutex  sync.RWMutex
+	offsets       map[string]int // task_name -> phase_offset_microseconds
+	periods       map[string]int // task_name -> period_milliseconds
+	hyperperiods  map[string]int // task_name -> task's chain's hyperperiod_milliseconds
+	initLatencies map[string]int // task_name -> init_latency_microseconds
 
 	// UDS server configuration
 	socketPath string
@@ -87,6 +88,7 @@ func NewPhaseDaemon(namespace, socketPath string, mockMode bool) (*PhaseDaemon, 
 		offsets:       make(map[string]int),
 		periods:       make(map[string]int),
 		hyperperiods:  make(map[string]int),
+		initLatencies: make(map[string]int),
 		socketPath:    socketPath,
 		mockMode:      mockMode,
 		done:          make(chan struct{}),
@@ -125,8 +127,8 @@ func (d *PhaseDaemon) Stop() {
 }
 
 // LoadMockConfig loads phase offsets from string for testing
-// Expected format: task1:phase:period:hyperperiod,task2:phase:period:hyperperiod,...
-// Example: "detection:42000:200:6600,lidar:35000:33:6600"
+// Expected format: task1:phase:period:hyperperiod:init-latency,task2:phase:period:hyperperiod:init-latency,...
+// Example: "detection:42000:200:6600:800,lidar:35000:33:6600:800"
 func (d *PhaseDaemon) LoadMockConfig(configStr string) error {
 	d.offsetsMutex.Lock()
 	defer d.offsetsMutex.Unlock()
@@ -136,7 +138,7 @@ func (d *PhaseDaemon) LoadMockConfig(configStr string) error {
 	for _, taskConfig := range tasks {
 		parts := strings.Split(strings.TrimSpace(taskConfig), ":")
 		if len(parts) < 4 {
-			log.Printf("Warning: invalid task config format (expected 4 parts): %s\n", taskConfig)
+			log.Printf("Warning: invalid task config format (expected at least 4 parts): %s\n", taskConfig)
 			continue
 		}
 
@@ -169,19 +171,34 @@ func (d *PhaseDaemon) LoadMockConfig(configStr string) error {
 		d.offsets[taskName] = phase
 		d.periods[taskName] = period
 		d.hyperperiods[taskName] = hyperperiod
+
+		// Parse init-latency (optional, defaults to 0)
+		if len(parts) >= 5 {
+			initLatencyStr := parts[4]
+			initLatency, err := strconv.Atoi(initLatencyStr)
+			if err != nil {
+				log.Printf("Warning: invalid init-latency for task %s: %v, using 0\n", taskName, err)
+				initLatency = 0
+			}
+			d.initLatencies[taskName] = initLatency
+		} else {
+			d.initLatencies[taskName] = 0
+		}
 	}
 
 	log.Printf("Loaded mock config: %d tasks\n", len(d.offsets))
 	log.Printf("  Phase offsets: %v\n", d.offsets)
 	log.Printf("  Periods: %v\n", d.periods)
 	log.Printf("  Hyperperiods: %v\n", d.hyperperiods)
+	log.Printf("  Init latencies: %v\n", d.initLatencies)
 
 	for taskName := range d.offsets {
 		offset := d.offsets[taskName]
 		period := d.periods[taskName]
 		hyperperiod := d.hyperperiods[taskName]
-		log.Printf("  %s: phase=%d us, period=%d ms, hyperperiod=%d ms\n",
-			taskName, offset, period, hyperperiod)
+		initLatency := d.initLatencies[taskName]
+		log.Printf("  %s: phase=%d us, period=%d ms, hyperperiod=%d ms, init-latency=%d us\n",
+			taskName, offset, period, hyperperiod, initLatency)
 	}
 
 	return nil
@@ -201,6 +218,7 @@ func (d *PhaseDaemon) loadConfigMap(ctx context.Context) error {
 	d.offsets = make(map[string]int)
 	d.periods = make(map[string]int)
 	d.hyperperiods = make(map[string]int)
+	d.initLatencies = make(map[string]int)
 
 	for key, value := range configMap.Data {
 		// Parse key to determine type and extract task name
@@ -216,6 +234,9 @@ func (d *PhaseDaemon) loadConfigMap(ctx context.Context) error {
 		} else if strings.HasSuffix(key, ".phase") {
 			entryType = "phase"
 			taskName = strings.TrimSuffix(key, ".phase")
+		} else if strings.HasSuffix(key, ".init-latency") {
+			entryType = "init-latency"
+			taskName = strings.TrimSuffix(key, ".init-latency")
 		} else {
 			// Skip unknown entries (for forward compatibility)
 			continue
@@ -237,11 +258,13 @@ func (d *PhaseDaemon) loadConfigMap(ctx context.Context) error {
 			d.periods[taskName] = intValue
 		case "hyperperiod":
 			d.hyperperiods[taskName] = intValue
+		case "init-latency":
+			d.initLatencies[taskName] = intValue
 		}
 	}
 
-	log.Printf("Loaded %d phase offsets, %d task periods, and %d hyperperiods from ConfigMap\n",
-		len(d.offsets), len(d.periods), len(d.hyperperiods))
+	log.Printf("Loaded %d phase offsets, %d task periods, %d hyperperiods, and %d init-latencies from ConfigMap\n",
+		len(d.offsets), len(d.periods), len(d.hyperperiods), len(d.initLatencies))
 
 	return nil
 }
@@ -272,6 +295,8 @@ func (d *PhaseDaemon) watchConfigMap(ctx context.Context) {
 				d.offsetsMutex.Lock()
 				d.offsets = make(map[string]int)
 				d.periods = make(map[string]int)
+				d.hyperperiods = make(map[string]int)
+				d.initLatencies = make(map[string]int)
 				d.offsetsMutex.Unlock()
 			case watch.Error:
 				log.Printf("Watch error: %v\n", event.Object)
@@ -352,12 +377,12 @@ func (d *PhaseDaemon) handleClient(conn net.Conn) {
 	taskName := strings.TrimRight(string(request), "\x00")
 	log.Printf("Received request for task: %s\n", taskName)
 
-	// Get phase offset and period
+	// Get phase offset, period, hyperperiod, and init-latency
 	d.offsetsMutex.RLock()
 	phaseOffsetUs, hasOffset := d.offsets[taskName]
 	periodMs, hasPeriod := d.periods[taskName]
 	hyperperiodMs, hasHyperperiod := d.hyperperiods[taskName]
-
+	initLatencyUs, hasInitLatency := d.initLatencies[taskName]
 	d.offsetsMutex.RUnlock()
 
 	if !hasOffset || !hasPeriod || !hasHyperperiod {
@@ -367,8 +392,13 @@ func (d *PhaseDaemon) handleClient(conn net.Conn) {
 		return
 	}
 
-	// Calculate activation time (T0)
-	tvSec, tvNsec := d.calculateActivationTime(phaseOffsetUs, periodMs, hyperperiodMs)
+	// Default init-latency to 0 if not specified
+	if !hasInitLatency {
+		initLatencyUs = 0
+	}
+
+	// Calculate activation time (T0) accounting for init-latency
+	tvSec, tvNsec := d.calculateActivationTime(phaseOffsetUs, periodMs, hyperperiodMs, initLatencyUs)
 
 	// Convert phase offset to nanoseconds
 	phaseOffsetNs := uint64(phaseOffsetUs) * 1000
@@ -377,8 +407,8 @@ func (d *PhaseDaemon) handleClient(conn net.Conn) {
 	response := protocol.NewPhaseDaemonResponse(tvSec, tvNsec, phaseOffsetNs)
 	d.sendResponse(conn, response)
 
-	log.Printf("Task %s: T0 = %d.%09d (sec.nsec), Phase offset = %d us (%d ns)\n",
-		taskName, tvSec, tvNsec, phaseOffsetUs, phaseOffsetNs)
+	log.Printf("Task %s: T0 = %d.%09d (sec.nsec), Phase offset = %d us, Init latency = %d us\n",
+		taskName, tvSec, tvNsec, phaseOffsetUs, initLatencyUs)
 }
 
 // calculateActivationTime calculates the T0 (first activation time) for a task.
@@ -387,8 +417,10 @@ func (d *PhaseDaemon) handleClient(conn net.Conn) {
 // 2. candidate_time_us = base_time_us + phase_offset_us
 // 3. k = ⌈(candidate_time_us - now_us) / period_us⌉
 // 4. next_activation_us = candidate_time_us - k × period_us
-// 5. Convert to sec/nsec
-func (d *PhaseDaemon) calculateActivationTime(phaseOffsetUs int, periodMs int, hyperperiodMs int) (uint64, uint64) {
+// 5. adjusted_activation_us = next_activation_us - init_latency_us
+// 6. If adjusted time is in the past, add one period
+// 7. Convert to sec/nsec
+func (d *PhaseDaemon) calculateActivationTime(phaseOffsetUs int, periodMs int, hyperperiodMs int, initLatencyUs int) (uint64, uint64) {
 	// Current time in microseconds using CLOCK_MONOTONIC (same clock as C++ side)
 	var ts unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
@@ -411,25 +443,35 @@ func (d *PhaseDaemon) calculateActivationTime(phaseOffsetUs int, periodMs int, h
 	// 3. Calculate offset k
 	// If candidate is in the past, find the next valid activation
 	timeDiff := candidateTimeUs - nowUs
+	var nextActivationUs int64
 	if timeDiff <= 0 {
 		// Calculate how many periods to add to get future time
 		k := (nowUs - candidateTimeUs + periodUs) / periodUs
-		nextActivationUs := candidateTimeUs + k*periodUs
-		return uint64(nextActivationUs / 1000000), uint64((nextActivationUs % 1000000) * 1000)
+		nextActivationUs = candidateTimeUs + k*periodUs
+	} else {
+		// 4. Find the first activation within this hyperperiod
+		k := timeDiff / periodUs // Floor division (정수 나눗셈)
+		nextActivationUs = candidateTimeUs - k*periodUs
+
+		// Make sure it's in the future (should always be true with floor division)
+		if nextActivationUs <= nowUs {
+			nextActivationUs += periodUs
+		}
 	}
 
-	// 4. Find the first activation within this hyperperiod
-	k := timeDiff / periodUs // Floor division (정수 나눗셈)
-	nextActivationUs := candidateTimeUs - k*periodUs
+	// 5. Subtract init-latency
+	adjustedActivationUs := nextActivationUs - int64(initLatencyUs)
 
-	// Make sure it's in the future (should always be true with floor division)
-	if nextActivationUs <= nowUs {
-		nextActivationUs += periodUs
+	// 6. Check if adjusted time is in the past
+	if adjustedActivationUs <= nowUs {
+		// If too late, add one period to get next valid activation
+		adjustedActivationUs += periodUs
+		log.Printf("Init-latency adjustment caused past time, adding one period (%d ms)\n", periodMs)
 	}
 
-	// 5. Convert to sec/nsec
-	tvSec := uint64(nextActivationUs / 1000000)
-	tvNsec := uint64((nextActivationUs % 1000000) * 1000)
+	// 7. Convert to sec/nsec
+	tvSec := uint64(adjustedActivationUs / 1000000)
+	tvNsec := uint64((adjustedActivationUs % 1000000) * 1000)
 
 	return tvSec, tvNsec
 }

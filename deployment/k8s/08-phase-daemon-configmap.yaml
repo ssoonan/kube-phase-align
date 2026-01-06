@@ -70,3 +70,19 @@ data:
   planner.hyperperiod: "13200"
   dasm.hyperperiod: "13200"
 
+  # ============================================
+  # Init Latency Entries (microseconds) [v3.0]
+  # ============================================
+  # Task 초기화 시간 (main hook에서 T0 계산 시 차감)
+  # Phase Daemon이 T0 - init_latency를 반환하여
+  # task가 정확히 T0에 execution을 시작하도록 함
+  detection.init-latency: "800"
+  lidar-grabber.init-latency: "800"
+  localization.init-latency: "800"
+  ekf.init-latency: "800"
+  canbus-polling.init-latency: "800"
+  sfm.init-latency: "800"
+  lane.init-latency: "800"
+  planner.init-latency: "800"
+  dasm.init-latency: "800"
+
