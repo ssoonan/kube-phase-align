@@ -6,7 +6,7 @@ metadata:
   labels:
     app: rtacc
 data:
-  ARCH: "aadp"
+  ARCH: "x86"
   LOGGER_IP: "logger-service"
   LOGGER_PORT: "9999"
   ENABLE_ASYNC_LOGGING: "1"

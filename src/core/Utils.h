@@ -132,28 +132,6 @@ bool hasRealtimeCapabilities();
 int getAvailableCpuCores();
 
 /**
- * @brief Calculate deterministic arrival time
- *
- * Implements the same logic as the original C system:
- * base_time + (task_id - 1) * period_ms * 1000 (microseconds)
- *
- * @param base_time_us Base time in microseconds
- * @param task_id Task sequence ID
- * @param period_ms Task period in milliseconds
- * @return Deterministic arrival time in microseconds
- */
-uint64_t calculateDeterministicArrivalTime(uint64_t base_time_us, uint64_t task_id, int period_ms);
-
-/**
- * @brief Align time to hyper-period boundary
- * @param current_time_us Current time in microseconds
- * @param hyper_period_ms Hyper-period in milliseconds
- * @param offset_ms Phase offset in milliseconds
- * @return Aligned time in microseconds
- */
-uint64_t alignToHyperPeriod(uint64_t current_time_us, int hyper_period_ms, double offset_ms = 0.0);
-
-/**
  * @brief Load hardware specification from hardware.yaml
  *
  * Parses hardware.yaml file to load architecture-specific parameters:

@@ -43,7 +43,7 @@ EXPERIMENTS_DIR=""
 # Default values
 SCENARIOS=""
 NUM_RUNS=10
-EXEC_TIME=120
+EXEC_TIME=30
 ENABLE_PHASE_DAEMON=true
 IN_PHASE=false
 INSTALL_NRI_PLUGIN=false
@@ -151,8 +151,12 @@ done
 # NRI Plugin Management Functions
 # =========================================
 
-build_and_install_nri_plugin() {
-    log_info "Building and installing NRI phase hook plugin..."
+# NRI plugin binary path (pre-built)
+NRI_PLUGIN_SOURCE="$PHASE_HOOKS_DIR/01-nri-phase-hook"
+NRI_PLUGIN_DEST="/opt/nri/plugins/01-nri-phase-hook"
+
+build_nri_plugin() {
+    log_info "Building NRI phase hook plugin..."
 
     # Check if phase-system directory exists
     if [ ! -d "$PHASE_HOOKS_DIR" ]; then
@@ -171,29 +175,68 @@ build_and_install_nri_plugin() {
         return 1
     fi
 
-    # Install NRI plugin
+    popd > /dev/null
+    log_success "NRI plugin built at $NRI_PLUGIN_SOURCE"
+    return 0
+}
+
+install_nri_plugin() {
     log_info "Installing NRI plugin to /opt/nri/plugins/..."
+
+    # Check if source binary exists
+    if [ ! -f "$NRI_PLUGIN_SOURCE" ]; then
+        log_error "NRI plugin binary not found at $NRI_PLUGIN_SOURCE"
+        log_info "Building NRI plugin first..."
+        if ! build_nri_plugin; then
+            return 1
+        fi
+    fi
+
+    # Create directory and copy binary
     sudo mkdir -p /opt/nri/plugins
+
+    # Stop services
+    log_info "Stopping k3s and containerd services..."
     sudo systemctl stop k3s || true
     sudo systemctl stop containerd || true
-    sudo cp 01-nri-phase-hook /opt/nri/plugins/
-    sudo systemctl restart k3s || true
-    sudo systemctl restart containerd || true
 
-    popd > /dev/null
-    log_success "NRI plugin built and installed"
+    # Copy binary
+    sudo cp "$NRI_PLUGIN_SOURCE" "$NRI_PLUGIN_DEST"
+    sudo chmod 755 "$NRI_PLUGIN_DEST"
+
+    # Restart services
+    log_info "Restarting k3s and containerd services..."
+    sudo systemctl start containerd || true
+    sudo systemctl start k3s || true
+
+    sleep 5  # Wait for services to stabilize
+
+    log_success "NRI plugin installed at $NRI_PLUGIN_DEST"
     return 0
 }
 
 delete_nri_plugin() {
     log_info "Deleting NRI phase hook plugin..."
 
-    if [ -f "/opt/nri/plugins/01-nri-phase-hook" ]; then
-        sudo rm -f /opt/nri/plugins/01-nri-phase-hook
-        log_success "NRI plugin deleted"
+    # Stop services
+    log_info "Stopping k3s and containerd services..."
+    sudo systemctl stop k3s || true
+    sudo systemctl stop containerd || true
+
+    # Remove binary
+    if [ -f "$NRI_PLUGIN_DEST" ]; then
+        sudo rm -f "$NRI_PLUGIN_DEST"
+        log_success "NRI plugin deleted from $NRI_PLUGIN_DEST"
     else
-        log_warn "NRI plugin not found at /opt/nri/plugins/01-nri-phase-hook"
+        log_warn "NRI plugin not found at $NRI_PLUGIN_DEST"
     fi
+
+    # Restart services
+    log_info "Restarting k3s and containerd services..."
+    sudo systemctl start containerd || true
+    sudo systemctl start k3s || true
+
+    sleep 5  # Wait for services to stabilize
 
     return 0
 }
@@ -215,33 +258,11 @@ cleanup() {
     # Delete logger
     kubectl delete deployment logger -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
 
-    # Delete phase-daemon resources (always deployed)
-    log_info "Deleting Phase Daemon resources..."
-    kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
-
     # Delete services
     kubectl delete service -n $NAMESPACE --all --ignore-not-found=true 2>/dev/null || true
 
     # Delete configmap (our specific configmap)
     kubectl delete configmap global-env -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-
-    # Delete PVCs (our specific ones)
-    kubectl delete pvc rtacc-config-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pvc rtacc-logs-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pvc rtacc-shm-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pvc nri-hooks-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-
-    # Delete PVs (our specific ones)
-    kubectl delete pv rtacc-config-pv --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pv rtacc-logs-pv --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pv rtacc-shm-pv --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pv nri-hooks-pv --ignore-not-found=true 2>/dev/null || true
-
-    # Delete namespace
-    log_info "Deleting namespace..."
-    kubectl delete namespace $NAMESPACE --ignore-not-found=true 2>/dev/null || true
 
     log_success "Cleanup complete"
     exit 1
@@ -258,13 +279,13 @@ setup_infrastructure() {
 
     # Handle NRI plugin based on options
     if [ "$INSTALL_NRI_PLUGIN" = true ]; then
-        log_info "Building and installing NRI plugin..."
-        if ! build_and_install_nri_plugin; then
-            log_error "Failed to build/install NRI plugin"
+        log_info "Installing NRI plugin (--in-phase mode)..."
+        if ! install_nri_plugin; then
+            log_error "Failed to install NRI plugin"
             return 1
         fi
     else
-        log_info "Deleting NRI plugin (phase daemon will NOT communicate)..."
+        log_info "Removing NRI plugin (phase daemon will NOT communicate)..."
         delete_nri_plugin || true
     fi
 

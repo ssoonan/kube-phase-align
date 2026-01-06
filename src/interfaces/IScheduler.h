@@ -40,9 +40,9 @@ public:
     /**
      * @brief Wait for the next task execution cycle
      * @param offset_ms Optional phase offset in milliseconds
-     * @return true if wait successful, false on error
+     * @return Arrival time in microseconds (the absolute time when task woke up)
      */
-    virtual bool waitNextCycle(double offset_ms = 0.0) = 0;
+    virtual uint64_t waitNextCycle() = 0;
 
     /**
      * @brief Set deadline for SCHED_DEADLINE policy

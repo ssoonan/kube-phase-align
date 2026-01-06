@@ -10,8 +10,7 @@
 #include <string>
 
 SinkWorkload::SinkWorkload()
-    : task_sequence_(0), first_task_recorded_(false) {
-    std::memset(&first_task_start_, 0, sizeof(first_task_start_));
+    : task_sequence_(0) {
 }
 
 bool SinkWorkload::initialize(const TaskConfig& config) {
@@ -29,19 +28,8 @@ bool SinkWorkload::initialize(const TaskConfig& config) {
     return true;
 }
 
-void SinkWorkload::recordArrivalTime() {
-    // Record first task start time immediately (before any deferred init)
-    if (!first_task_recorded_) {
-        clock_gettime(CLOCK_MONOTONIC, &first_task_start_);
-        first_task_recorded_ = true;
-        DEBUG_LOG_COUT << "[" << config_.name << "] First arrival time recorded: "
-                  << (Utils::timespecToMicroseconds(first_task_start_) / 1000.0) << " ms" << std::endl;
-    }
-}
-
-void SinkWorkload::execute() {
-    // Calculate deterministic arrival time
-    uint64_t arrival_time_us = calculateArrivalTime();
+void SinkWorkload::execute(uint64_t arrival_time_us) {
+    // arrival_time_us comes from scheduler (no calculation needed)
     DEBUG_LOG_COUT << "[" << config_.name << "] Task " << (task_sequence_ + 1) << " started" << std::endl;
 
     // ✅ Optimized: No vector allocation, direct pointer + count
@@ -119,15 +107,6 @@ void SinkWorkload::executeSimulationPhases() {
             Utils::delay_gpu(ticks, hw_spec.gpu_frequency_hz);
         }
     }
-}
-
-uint64_t SinkWorkload::calculateArrivalTime() {
-    // first_task_start_ should already be set by recordArrivalTime() in first job
-    // For subsequent jobs, just calculate based on the recorded base time
-    return Utils::calculateDeterministicArrivalTime(
-        Utils::timespecToMicroseconds(first_task_start_),
-        task_sequence_ + 1,
-        config_.period_ms);
 }
 
 void SinkWorkload::logIndividualExecution(uint64_t arrival_time_us, const struct timespec& completion_time) {

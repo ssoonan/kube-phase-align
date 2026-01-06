@@ -34,15 +34,16 @@ struct PhaseDaemonResponse {
     uint64_t tv_nsec;   // Absolute time (nanoseconds, 0-999999999)
     int32_t status;     // 0=success, -1=error
     uint32_t reserved;  // Alignment padding
+    uint64_t phase;     // Phase offset in nanoseconds
 };
 #pragma pack(pop)
 
 /**
- * Query phase daemon for T0 (target activation time)
+ * Query phase daemon for T0 (target activation time) and phase offset
  */
-int query_phase_daemon(const char *task_name, struct timespec *t0) {
+int query_phase_daemon(const char *task_name, struct timespec *t0, uint64_t *phase_offset_ns) {
     if (!task_name || !t0) {
-        fprintf(stderr, "[Phase Client] Invalid parameters\n");
+        CRITICAL_LOG("Invalid parameters\n");
         return -1;
     }
 
@@ -50,7 +51,7 @@ int query_phase_daemon(const char *task_name, struct timespec *t0) {
         // Create Unix domain socket
         int sock = socket(AF_UNIX, SOCK_STREAM, 0);
         if (sock < 0) {
-            fprintf(stderr, "[Phase Client] Failed to create socket: %s\n", strerror(errno));
+            DEBUG_LOG("Failed to create socket: %s\n", strerror(errno));
             goto retry;
         }
 
@@ -62,13 +63,13 @@ int query_phase_daemon(const char *task_name, struct timespec *t0) {
 
         // Connect to daemon
         if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-            fprintf(stderr, "[Phase Client] Connection attempt %d/%d failed: %s\n",
+            DEBUG_LOG("Connection attempt %d/%d failed: %s\n",
                     attempt + 1, MAX_RETRIES, strerror(errno));
             close(sock);
             goto retry;
         }
 
-        fprintf(stderr, "[Phase Client] Connected to phase daemon at %s\n", PHASE_DAEMON_SOCKET);
+        DEBUG_LOG("Connected to phase daemon at %s\n", PHASE_DAEMON_SOCKET);
 
         // Prepare request
         struct PhaseDaemonRequest request;
@@ -77,7 +78,7 @@ int query_phase_daemon(const char *task_name, struct timespec *t0) {
 
         // Send request
         if (send(sock, &request, sizeof(request), 0) < 0) {
-            fprintf(stderr, "[Phase Client] Failed to send request: %s\n", strerror(errno));
+            DEBUG_LOG("Failed to send request: %s\n", strerror(errno));
             close(sock);
             goto retry;
         }
@@ -90,20 +91,20 @@ int query_phase_daemon(const char *task_name, struct timespec *t0) {
         close(sock);
 
         if (bytes_received != sizeof(response)) {
-            fprintf(stderr, "[Phase Client] Received incorrect response size: %zd bytes (expected %zu)\n",
+            DEBUG_LOG("Received incorrect response size: %zd bytes (expected %zu)\n",
                     bytes_received, sizeof(response));
             goto retry;
         }
 
         // Check response status
         if (response.status != 0) {
-            fprintf(stderr, "[Phase Client] Phase daemon returned error status: %d\n", response.status);
+            CRITICAL_LOG("Phase daemon returned error status: %d\n", response.status);
             return -1;
         }
 
         // Sanity check: nsec must be < 1e9
         if (response.tv_nsec >= 1000000000UL) {
-            fprintf(stderr, "[Phase Client] Invalid nsec value: %lu (must be < 1e9)\n", response.tv_nsec);
+            CRITICAL_LOG("Invalid nsec value: %lu (must be < 1e9)\n", response.tv_nsec);
             return -1;
         }
 
@@ -111,19 +112,24 @@ int query_phase_daemon(const char *task_name, struct timespec *t0) {
         t0->tv_sec = (time_t)response.tv_sec;
         t0->tv_nsec = (long)response.tv_nsec;
 
-        fprintf(stderr, "[Phase Client] Received T0 from daemon: %ld.%09ld\n",
-                t0->tv_sec, t0->tv_nsec);
+        // Extract phase offset if requested
+        if (phase_offset_ns) {
+            *phase_offset_ns = response.phase;
+        }
+
+        DEBUG_LOG("Received T0 from daemon: %ld.%09ld, Phase offset: %lu ns\n",
+                t0->tv_sec, t0->tv_nsec, response.phase);
         return 0;
 
     retry:
         if (attempt < MAX_RETRIES - 1) {
-            fprintf(stderr, "[Phase Client] Retrying in %dms...\n", RETRY_DELAY_MS);
+            DEBUG_LOG("Retrying in %dms...\n", RETRY_DELAY_MS);
             struct timespec sleep_time = {0, RETRY_DELAY_MS * 1000000L};
             nanosleep(&sleep_time, NULL);
         }
     }
 
     // All retries exhausted
-    fprintf(stderr, "[Phase Client] Failed to query phase daemon after %d attempts\n", MAX_RETRIES);
+    CRITICAL_LOG("Failed to query phase daemon after %d attempts\n", MAX_RETRIES);
     return -1;
 }

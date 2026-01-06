@@ -32,6 +32,9 @@
 // Thread-local storage: track whether phase alignment has been performed
 static __thread bool phase_aligned = false;
 
+// Thread-local storage: store calculated offset (T0 - original_request) for subsequent calls
+static __thread int64_t stored_offset_ns = 0;
+
 // Original clock_nanosleep function pointer
 typedef int (*clock_nanosleep_fn)(clockid_t, int, const struct timespec *, struct timespec *);
 static clock_nanosleep_fn original_clock_nanosleep = NULL;
@@ -46,10 +49,10 @@ static pthread_once_t init_once = PTHREAD_ONCE_INIT;
 static void init_original_function(void) {
     original_clock_nanosleep = (clock_nanosleep_fn)dlsym(RTLD_NEXT, "clock_nanosleep");
     if (!original_clock_nanosleep) {
-        fprintf(stderr, "[PhaseHook] FATAL: dlsym(clock_nanosleep) failed: %s\n", dlerror());
+        CRITICAL_LOG("FATAL: dlsym(clock_nanosleep) failed: %s\n", dlerror());
         exit(1);
     }
-    fprintf(stderr, "[PhaseHook] Initialized: original clock_nanosleep found\n");
+    DEBUG_LOG("Initialized: original clock_nanosleep found\n");
 }
 
 /**
@@ -57,12 +60,12 @@ static void init_original_function(void) {
  *
  * On first call (per thread):
  *   1. Query phase daemon for T0
- *   2. Sleep until T0 using TIMER_ABSTIME
- *   3. Mark phase_aligned = true
- *   4. Call original clock_nanosleep
+ *   2. Calculate offset = T0 - original_request
+ *   3. Sleep until T0 using TIMER_ABSTIME
+ *   4. Store offset for subsequent calls
  *
  * On subsequent calls:
- *   - Direct passthrough to original function
+ *   - Apply stored offset to all TIMER_ABSTIME calls
  */
 int clock_nanosleep(clockid_t clock_id, int flags,
                    const struct timespec *request,
@@ -70,43 +73,86 @@ int clock_nanosleep(clockid_t clock_id, int flags,
     // Lazy initialization of original function pointer
     pthread_once(&init_once, init_original_function);
 
-    // Phase alignment logic (only on first call)
-    if (!phase_aligned) {
+    // Phase alignment logic (only on first TIMER_ABSTIME call)
+    if (!phase_aligned && (flags & TIMER_ABSTIME)) {
         phase_aligned = true;
 
         // Get task name from environment variable
         const char *task_name = getenv("TASK_NAME");
         if (!task_name) {
-            fprintf(stderr, "[PhaseHook] WARNING: TASK_NAME not set, skipping phase alignment\n");
+            CRITICAL_LOG("WARNING: TASK_NAME not set, skipping phase alignment\n");
             goto call_original;
         }
 
-        fprintf(stderr, "[PhaseHook] First clock_nanosleep() call detected for task: %s\n", task_name);
+        DEBUG_LOG("First TIMER_ABSTIME clock_nanosleep() call detected for task: %s\n", task_name);
 
         // Query phase daemon for T0 (target activation time)
         struct timespec t0;
-        if (query_phase_daemon(task_name, &t0) != 0) {
-            fprintf(stderr, "[PhaseHook] WARNING: Failed to query phase daemon, skipping alignment\n");
+        uint64_t phase_offset_ns = 0;  // TODO: Remove this parameter from daemon (not used)
+        if (query_phase_daemon(task_name, &t0, &phase_offset_ns) != 0) {
+            CRITICAL_LOG("WARNING: Failed to query phase daemon, skipping alignment\n");
             goto call_original;
         }
 
-        fprintf(stderr, "[PhaseHook] Phase alignment: sleeping until T0=%ld.%09ld\n",
-                t0.tv_sec, t0.tv_nsec);
+        // Calculate offset = T0 - original_request
+        // This offset represents the actual wait time adjusted for phase alignment
+        if (request != NULL && (flags & TIMER_ABSTIME)) {
+            // Convert both to nanoseconds for calculation
+            int64_t t0_ns = (int64_t)t0.tv_sec * 1000000000L + (int64_t)t0.tv_nsec;
+            int64_t request_ns = (int64_t)request->tv_sec * 1000000000L + (int64_t)request->tv_nsec;
+
+            // Store the offset (T0 - request)
+            stored_offset_ns = t0_ns - request_ns;
+
+            DEBUG_LOG("Calculated offset from T0 - request: %ld ns\n", stored_offset_ns);
+            DEBUG_LOG("  Original request: %ld.%09ld\n", request->tv_sec, request->tv_nsec);
+            DEBUG_LOG("  T0 from daemon:   %ld.%09ld\n", t0.tv_sec, t0.tv_nsec);
+        }
+
+        DEBUG_LOG("Phase alignment: sleeping until T0=%ld.%09ld\n", t0.tv_sec, t0.tv_nsec);
 
         // Sleep until T0 using absolute time (CLOCK_MONOTONIC)
         int ret = original_clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t0, NULL);
         if (ret != 0) {
             if (ret == EINTR) {
-                fprintf(stderr, "[PhaseHook] WARNING: Phase alignment interrupted\n");
+                DEBUG_LOG("WARNING: Phase alignment interrupted\n");
             } else {
-                fprintf(stderr, "[PhaseHook] WARNING: Phase alignment sleep failed: %s\n", strerror(ret));
+                CRITICAL_LOG("WARNING: Phase alignment sleep failed: %s\n", strerror(ret));
             }
         } else {
-            fprintf(stderr, "[PhaseHook] Phase alignment complete\n");
+            DEBUG_LOG("Phase alignment complete\n");
         }
     }
 
 call_original:
+    // Apply stored offset for TIMER_ABSTIME calls (after first alignment)
+    if (phase_aligned && (flags & TIMER_ABSTIME) && stored_offset_ns != 0 && request != NULL) {
+        // Convert request to nanoseconds
+        int64_t request_ns = (int64_t)request->tv_sec * 1000000000L + (int64_t)request->tv_nsec;
+
+        // Apply offset
+        int64_t adjusted_ns = request_ns + stored_offset_ns;
+
+        // Convert back to timespec
+        struct timespec adjusted_request;
+        adjusted_request.tv_sec = adjusted_ns / 1000000000L;
+        adjusted_request.tv_nsec = adjusted_ns % 1000000000L;
+
+        // Handle negative nanoseconds (if offset was negative)
+        if (adjusted_request.tv_nsec < 0) {
+            adjusted_request.tv_sec -= 1;
+            adjusted_request.tv_nsec += 1000000000L;
+        }
+
+        DEBUG_LOG("Applying stored offset: %ld.%09ld -> %ld.%09ld (offset=%ld ns)\n",
+                request->tv_sec, request->tv_nsec,
+                adjusted_request.tv_sec, adjusted_request.tv_nsec,
+                stored_offset_ns);
+
+        // Call original with adjusted time
+        return original_clock_nanosleep(clock_id, flags, &adjusted_request, remain);
+    }
+
     // Call original clock_nanosleep with original parameters
     return original_clock_nanosleep(clock_id, flags, request, remain);
 }

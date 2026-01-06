@@ -14,10 +14,7 @@ const (
 	PluginName = "phase-hook"
 
 	// LD_PRELOAD hook library path (host path, mounted into containers)
-	PhaseHookLibPath = "/opt/nri/hooks/libphase_hook_sched.so"
-
-	// Wrapper binary path (host path, mounted into containers) - legacy
-	WrapperBinaryPath = "/opt/nri/hooks/phase-wrapper"
+	PhaseHookLibPath = "/opt/nri/hooks/libphase_hook.so"
 
 	// Target namespace for real-time tasks
 	TargetNamespace = "rtacc"

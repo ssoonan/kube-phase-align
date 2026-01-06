@@ -11,7 +11,7 @@ bool MockScheduler::initialize(const SchedulingConfig& config) {
     return true;
 }
 
-bool MockScheduler::waitNextCycle(double offset_ms) {
+bool MockScheduler::waitNextCycle() {
     if (!initialized_) {
         return false;
     }

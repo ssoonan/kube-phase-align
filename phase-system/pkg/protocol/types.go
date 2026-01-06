@@ -20,11 +20,11 @@ import "fmt"
 
 const (
 	// UDS socket path for phase daemon communication
-	PhaseDaemonSocket = "/dev/shm/phase-daemon.sock"
+	PhaseDaemonSocket = "/dev/shm/rtacc/phase-daemon.sock"
 
 	// Request and response sizes (bytes)
-	RequestSize  = 32  // Task name (null-terminated string)
-	ResponseSize = 24  // tv_sec (8) + tv_nsec (8) + status (4) + reserved (4)
+	RequestSize  = 32 // Task name (null-terminated string)
+	ResponseSize = 32 // tv_sec (8) + tv_nsec (8) + status (4) + reserved (4) + phase (8)
 
 	// Status codes
 	StatusSuccess = 0
@@ -60,21 +60,23 @@ func (r *PhaseDaemonRequest) GetTaskName() string {
 }
 
 // PhaseDaemonResponse represents the response from phase daemon
-// Size: 24 bytes
+// Size: 32 bytes
 type PhaseDaemonResponse struct {
 	TvSec    uint64 // Absolute time (seconds) 8bytes
 	TvNsec   uint64 // Absolute time (nanoseconds, 0-999999999) 8bytes
 	Status   int32  // 0=success, -1=error 4bytes
 	Reserved uint32 // Alignment padding 4bytes
+	Phase    uint64 // Phase offset in nanoseconds 8bytes
 }
 
-// NewPhaseDaemonResponse creates a new successful response
-func NewPhaseDaemonResponse(tvSec, tvNsec uint64) *PhaseDaemonResponse {
+// NewPhaseDaemonResponse creates a new successful response with phase offset
+func NewPhaseDaemonResponse(tvSec, tvNsec, phaseNs uint64) *PhaseDaemonResponse {
 	return &PhaseDaemonResponse{
 		TvSec:    tvSec,
 		TvNsec:   tvNsec,
 		Status:   StatusSuccess,
 		Reserved: 0,
+		Phase:    phaseNs,
 	}
 }
 
@@ -96,7 +98,7 @@ func (r *PhaseDaemonResponse) IsSuccess() bool {
 // String returns a string representation of the response
 func (r *PhaseDaemonResponse) String() string {
 	if r.IsSuccess() {
-		return fmt.Sprintf("Success: T0=%d.%09d (sec.nsec)", r.TvSec, r.TvNsec)
+		return fmt.Sprintf("Success: T0=%d.%09d, Phase=%d ns", r.TvSec, r.TvNsec, r.Phase)
 	}
 	return "Error: Phase daemon returned error status"
 }
