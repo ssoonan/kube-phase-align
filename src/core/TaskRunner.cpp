@@ -87,6 +87,7 @@ void TaskRunner::run() {
 
     while (!shutdown_requested_ && !signal_received_) {
         // Wait for next cycle (first cycle returns immediately without sleep)
+        // 여기서 이미 sleep + 이전 first_job_arrival_time_을 기반으로 계산된 도착 시간을 반환
         uint64_t arrival_time_us = scheduler_->waitNextCycle();
         if (arrival_time_us == 0) {
             WARN_LOG("Scheduler wait failed, exiting");
@@ -138,10 +139,16 @@ void TaskRunner::run() {
             first_cycle = false;
         }
         // ===== End of first cycle initialization =====
+        // Get actual current time for arrival (to properly reflect phase alignment)
+        // Note: Phase system applies alignment from 2nd job onwards, so we need
+        // the actual wakeup time, not the calculated time based on first job
+        struct timespec actual_arrival;
+        clock_gettime(CLOCK_MONOTONIC, &actual_arrival);
+        uint64_t actual_arrival_time_us = static_cast<uint64_t>(actual_arrival.tv_sec) * 1000000ULL +
+                                          static_cast<uint64_t>(actual_arrival.tv_nsec) / 1000ULL;
 
-        // Execute workload with actual arrival time (not scheduler's calculated time)
         try {
-            workload_->execute(arrival_time_us);
+            workload_->execute(actual_arrival_time_us);
         } catch (const std::exception& e) {
             ERROR_LOG("Workload execution failed: %s", e.what());
             // Continue execution despite error
