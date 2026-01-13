@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nri-phase-hook
+  namespace: kube-system
+  labels:
+    app: nri-phase-hook
+spec:
+  selector:
+    matchLabels:
+      app: nri-phase-hook
+  template:
+    metadata:
+      labels:
+        app: nri-phase-hook
+    spec:
+      hostPID: true
+      hostNetwork: true
+      # Init container: Copy .so file to host
+      initContainers:
+      - name: install-hook
+        image: nri-phase-hook:latest
+        imagePullPolicy: IfNotPresent
+        command:
+        - sh
+        - -c
+        - |
+          echo "[NRI-PhaseHook] Copying libphase_hook.so to host..."
+          mkdir -p /host/opt/nri/hooks
+          cp -v /opt/nri/hooks/libphase_hook.so /host/opt/nri/hooks/
+          chmod 644 /host/opt/nri/hooks/libphase_hook.so
+          echo "[NRI-PhaseHook] Installation complete"
+        volumeMounts:
+        - name: nri-hooks
+          mountPath: /host/opt/nri/hooks
+        securityContext:
+          privileged: true
+      # Main container: Run NRI plugin
+      containers:
+      - name: nri-phase-hook
+        image: nri-phase-hook:latest
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: PHASE_HOOK_LIB_PATH
+          value: "/opt/nri/hooks/libphase_hook.so"
+        - name: TARGET_NAMESPACE
+          value: "rtacc"
+        securityContext:
+          privileged: true
+        volumeMounts:
+        # NRI socket directory (K3s default)
+        - name: nri-sock
+          mountPath: /var/run/nri
+      volumes:
+      # Host path for .so installation
+      - name: nri-hooks
+        hostPath:
+          path: /opt/nri/hooks
+          type: DirectoryOrCreate
+      # NRI socket for containerd communication
+      - name: nri-sock
+        hostPath:
+          path: /var/run/nri
+          type: DirectoryOrCreate
