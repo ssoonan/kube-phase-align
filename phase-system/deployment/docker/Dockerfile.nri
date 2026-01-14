@@ -1,3 +1,6 @@
+# Dockerfile for NRI Phase Hook Plugin
+# Includes: libphase_hook.so + NRI plugin + Core Binding plugin
+
 # Stage 1: C Hook Builder
 FROM gcc:12 AS c-builder
 WORKDIR /build
@@ -6,7 +9,6 @@ WORKDIR /build
 COPY hooks/phase_client.c hooks/phase_client.h hooks/libphase_hook.c ./
 
 # Build hook library (clock_nanosleep version only)
-# Use same flags as Makefile
 RUN gcc -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE -fPIC -c phase_client.c -o phase_client.o && \
     gcc -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE -fPIC -c libphase_hook.c && \
     gcc -shared -ldl -lpthread -o libphase_hook.so libphase_hook.o phase_client.o && \
@@ -20,11 +22,13 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Copy NRI plugin source
+# Copy all Go sources (main.go and nri_core_binding.go)
 COPY hooks/main.go ./
+COPY nri_core_binding.go ./
 
-# Build NRI plugin
-RUN CGO_ENABLED=0 GOOS=linux go build -o 01-nri-phase-hook main.go
+# Build both NRI plugins
+RUN CGO_ENABLED=0 GOOS=linux go build -o 01-nri-phase-hook main.go && \
+    CGO_ENABLED=0 GOOS=linux go build -o 02-nri-core-binding nri_core_binding.go
 
 # Stage 3: Runtime Image
 FROM alpine:3.18
@@ -38,10 +42,12 @@ RUN mkdir -p /opt/nri/hooks /opt/nri/plugins
 # Copy artifacts from builders
 COPY --from=c-builder /build/libphase_hook.so /opt/nri/hooks/
 COPY --from=go-builder /build/01-nri-phase-hook /opt/nri/plugins/
+COPY --from=go-builder /build/02-nri-core-binding /opt/nri/plugins/
 
 # Set permissions
 RUN chmod 644 /opt/nri/hooks/libphase_hook.so && \
-    chmod 755 /opt/nri/plugins/01-nri-phase-hook
+    chmod 755 /opt/nri/plugins/01-nri-phase-hook && \
+    chmod 755 /opt/nri/plugins/02-nri-core-binding
 
-# Run NRI plugin directly (no entrypoint script)
+# Default: Run phase hook plugin (can be overridden)
 CMD ["/opt/nri/plugins/01-nri-phase-hook"]
