@@ -161,7 +161,7 @@ if [ "$ENABLE_NRI_PLUGIN" = true ]; then
 else
     echo ""
     echo "Step 8: Deleting NRI Plugin (--disable-nri)..."
-    kubectl delete daemonset nri-plugin -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
+    kubectl delete daemonset nri-phase-hook -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
     kubectl delete pv nri-hooks-pv --ignore-not-found=true 2>/dev/null || true
     kubectl delete pvc nri-hooks-pvc -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
     sleep 1

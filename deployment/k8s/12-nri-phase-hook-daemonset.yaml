@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: nri-phase-hook
-  namespace: kube-system
+  namespace: rtacc
   labels:
     app: nri-phase-hook
 spec:
