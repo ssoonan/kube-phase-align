@@ -21,7 +21,7 @@ spec:
       containers:
       - name: sfm
         image: ghcr.io/snu-rtos/rtacc:latest
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Always
         command: ["/app/main", "/app/config/tasks/sfm.yaml"]
         envFrom:
         - configMapRef:

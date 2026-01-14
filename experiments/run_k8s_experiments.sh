@@ -291,88 +291,33 @@ setup_infrastructure() {
 
     sleep 2
 
-    # Create namespace
-    kubectl apply -f "$K8S_DIR/00-namespace.yaml"
-    sleep 1
-
-    # Create PVs and PVCs for config
-    export PROJECT_ROOT="$BASE_DIR"
-    envsubst < "$K8S_DIR/01-config-pv.yaml" | kubectl apply -f -
-    sleep 1
-    kubectl apply -f "$K8S_DIR/02-config-pvc.yaml"
-    sleep 1
-
-    kubectl apply -f "$K8S_DIR/14-shm-pv.yaml"
-    kubectl apply -f "$K8S_DIR/15-nri-hooks-pv.yaml"
-
-    # Create configmap with dynamic USE_PHASE_DAEMON value
-    local use_phase_daemon_value="1"
-
-    # Create temporary configmap with substituted value
-    local temp_configmap=$(mktemp)
-    sed "s/USE_PHASE_DAEMON: \"[01]\"/USE_PHASE_DAEMON: \"${use_phase_daemon_value}\"/" "$K8S_DIR/03-configmap.yaml" > "$temp_configmap"
-    kubectl apply -f "$temp_configmap"
-    rm "$temp_configmap"
-    sleep 1
-
-    # Create PVs and PVCs for logs
-    envsubst < "$K8S_DIR/05-logs-pv.yaml" | kubectl apply -f -
-    sleep 1
-    kubectl apply -f "$K8S_DIR/06-logs-pvc.yaml"
-    sleep 1
-
-    # Create logger service
-    kubectl apply -f "$K8S_DIR/04-logger-service.yaml"
-    sleep 1
-
-    deploy_phase_daemon
-
-    log_success "Infrastructure setup complete"
-}
-
-deploy_phase_daemon() {
-    log_info "Deploying Phase Daemon..."
-
-    # 1. Deploy RBAC (ServiceAccount + ClusterRole + ClusterRoleBinding)
-    log_info "Deploying Phase Daemon RBAC..."
-    kubectl apply -f "$K8S_DIR/07-phase-daemon-rbac.yaml"
-    sleep 1
-
-    # 2. Deploy ConfigMap
-    log_info "Deploying Phase Offsets ConfigMap..."
-
+    # Call deploy-setup.sh for base infrastructure
+    log_info "Calling deploy-setup.sh for base infrastructure..."
     if [ "$IN_PHASE" = true ]; then
-        log_info "IN_PHASE mode enabled - Setting all phase offsets to 0..."
+        # IN_PHASE mode: deploy phase daemon with all offsets set to 0
+        # We'll modify the ConfigMap after deployment
+        if ! "$K8S_DIR/deploy-setup.sh" --phase-daemon; then
+            log_error "Infrastructure setup failed"
+            return 1
+        fi
 
-        # Create temporary ConfigMap with all phase offsets set to 0
+        # Modify phase-offsets ConfigMap to set all offsets to 0
+        log_info "Updating phase offsets to 0 for in-phase mode..."
         local temp_configmap=$(mktemp)
-        sed 's/^\([[:space:]]*[a-z-]*\.phase:[[:space:]]*\)"[0-9]*"/\1"0"/' \
-            "$K8S_DIR/08-phase-daemon-configmap.yaml" > "$temp_configmap"
-
+        kubectl get configmap phase-offsets -n $NAMESPACE -o yaml | \
+            sed 's/^\([[:space:]]*[a-z-]*\.phase:[[:space:]]*\)"[0-9]*"/\1"0"/' > "$temp_configmap"
         kubectl apply -f "$temp_configmap"
         rm "$temp_configmap"
-
         log_success "Phase offsets set to 0 (in-phase mode)"
     else
-        kubectl apply -f "$K8S_DIR/08-phase-daemon-configmap.yaml"
-        log_success "Phase offsets deployed with calculated values"
+        # Default mode: deploy phase daemon with calculated offsets
+        if ! "$K8S_DIR/deploy-setup.sh" --phase-daemon; then
+            log_error "Infrastructure setup failed"
+            return 1
+        fi
     fi
 
-    sleep 2
-
-    # 3. Deploy DaemonSet
-    log_info "Deploying Phase Daemon DaemonSet..."
-    kubectl apply -f "$K8S_DIR/09-phase-daemon-daemonset.yaml"
-    sleep 3
-
-    # 4. Wait for DaemonSet to be ready
-    log_info "Waiting for Phase Daemon DaemonSet to be ready..."
-    kubectl rollout status daemonset/phase-daemon -n $NAMESPACE --timeout=60s || {
-        log_warn "DaemonSet rollout status check failed, checking pod status..."
-        kubectl get pods -n $NAMESPACE -l app=phase-daemon
-    }
-
-    log_success "Phase Daemon deployed"
+    log_success "Infrastructure setup complete"
 }
 
 deploy_logger() {
@@ -624,16 +569,8 @@ run_scenario_2() {
     log_info "Scenario 2: K3s Cluster Restart"
     log_info "========================================"
 
-    # Check if infrastructure already exists
-    local namespace_exists=$(kubectl get namespace $NAMESPACE 2>/dev/null || echo "")
-
-    # Setup infrastructure if needed (includes phase-daemon deployment)
-    if [ -z "$namespace_exists" ]; then
-        log_info "Setting up infrastructure..."
-        setup_infrastructure
-    else
-        log_info "Infrastructure already exists, skipping setup..."
-    fi
+    # Setup infrastructure (will be preserved across cluster restarts)
+    setup_infrastructure
 
     # Warmup: Deploy everything once
     log_info "Warmup: Initial deployment..."
@@ -784,28 +721,19 @@ main() {
         esac
     done
 
-    # Final cleanup
+    # Final cleanup (only experiment deployments, keep infrastructure)
     log_info "========================================"
-    log_info "Final Cleanup"
+    log_info "Final Cleanup (Experiment Resources Only)"
     log_info "========================================"
 
+    # Delete only task deployments and logger
     delete_task_deployments
     kubectl delete deployment logger -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
 
-    # Delete phase-daemon resources (always deployed)
-    log_info "Cleaning up Phase Daemon resources..."
-    kubectl delete daemonset phase-daemon -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete configmap phase-offsets -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f "$K8S_DIR/07-phase-daemon-rbac.yaml" --ignore-not-found=true 2>/dev/null || true
+    log_info "Note: Infrastructure resources (PV, PVC, Phase Daemon, namespace) are preserved"
+    log_info "To clean up infrastructure, use: $K8S_DIR/undeploy.sh"
 
-    kubectl delete configmap global-env -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pvc rtacc-config-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pvc rtacc-logs-pvc -n $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pv rtacc-config-pv --ignore-not-found=true 2>/dev/null || true
-    kubectl delete pv rtacc-logs-pv --ignore-not-found=true 2>/dev/null || true
-    kubectl delete namespace $NAMESPACE --ignore-not-found=true 2>/dev/null || true
-
-    log_success "All resources cleaned up"
+    log_success "Experiment resources cleaned up"
 
     # Final summary
     echo ""

@@ -7,7 +7,7 @@ spec:
   containers:
   - name: daemon
     image: phase-daemon:poc
-    imagePullPolicy: IfNotPresent
+    imagePullPolicy: Always
     volumeMounts:
     - name: dev-shm
       mountPath: /dev/shm

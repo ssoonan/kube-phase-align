@@ -106,6 +106,17 @@ sleep 1
 
 # Step 7.5: Create PV, PVC for shm, hooks
 echo "Step 7: Creating PV, PVC for shm, hooks..."
+
+# Clean up Released PVs by removing claimRef (if exists)
+echo "Checking for Released PVs and cleaning up claimRef..."
+for pv_name in rtacc-shm-pv nri-hooks-pv; do
+    pv_status=$(kubectl get pv "$pv_name" -o jsonpath='{.status.phase}' 2>/dev/null || echo "NotFound")
+    if [ "$pv_status" = "Released" ]; then
+        echo "  Found Released PV: $pv_name, removing claimRef..."
+        kubectl patch pv "$pv_name" -p '{"spec":{"claimRef": null}}' || true
+    fi
+done
+
 kubectl apply -f "$SCRIPT_DIR/14-shm-pv.yaml"
 kubectl apply -f "$SCRIPT_DIR/15-nri-hooks-pv.yaml"
 

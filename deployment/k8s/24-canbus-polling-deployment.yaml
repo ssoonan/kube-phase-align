@@ -21,7 +21,7 @@ spec:
       containers:
       - name: canbus-polling
         image: ghcr.io/snu-rtos/rtacc:latest
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Always
         command: ["/app/main", "/app/config/tasks/canbus-polling.yaml"]
         envFrom:
         - configMapRef:
