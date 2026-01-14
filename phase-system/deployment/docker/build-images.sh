@@ -185,25 +185,6 @@ fi
 if [ "$PUSH" = true ]; then
     echo "[✓] Images pushed to registry"
     echo ""
-
-    # Remove images from k3s to force re-pull on next run
-    echo "Step 3: Removing images from k3s (to force re-pull)..."
-    echo ""
-
-    if [ "$BUILD_TARGET" = "all" ] || [ "$BUILD_TARGET" = "nri" ]; then
-        echo "Removing NRI plugin images from k3s..."
-        sudo k3s ctr images rm "$NRI_TAG_LATEST" 2>/dev/null || true
-        sudo k3s ctr images rm "$NRI_TAG_HASH" 2>/dev/null || true
-    fi
-
-    if [ "$BUILD_TARGET" = "all" ] || [ "$BUILD_TARGET" = "daemon" ]; then
-        echo "Removing Phase Daemon images from k3s..."
-        sudo k3s ctr images rm "$DAEMON_TAG_LATEST" 2>/dev/null || true
-        sudo k3s ctr images rm "$DAEMON_TAG_HASH" 2>/dev/null || true
-    fi
-
-    echo "[✓] Images removed from k3s"
-    echo ""
 fi
 
 echo "=========================================="

@@ -5,28 +5,38 @@
 # =========================================
 # Phase Daemon Integration:
 #   - Phase daemon is ALWAYS deployed
-#   - --in-phase: Install NRI plugin + set all phase offsets to 0
-#   - Default:    NO NRI plugin (phase daemon runs but cannot communicate with tasks)
+#   - --in-phase: Set all phase offsets to 0 (requires NRI plugin to be pre-deployed)
+#   - Default:    Use calculated phase offsets
+#
+# Architecture Support:
+#   - x86: Local x86 machine (default)
+#   - agx-orin: NVIDIA AGX Orin via SSH
+#
+# NRI Plugin Management:
+#   - NRI plugin deployment is handled by deploy-setup.sh
+#   - Default: NRI plugin enabled (--no-nri to disable)
 #
 # Supports two scenarios:
 #   1. Quick Deployment: Deploy all tasks at once, run, delete tasks only
 #   2. K3s Cluster Restart: Full cluster restart between each run
 #
 # Usage: sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10
+#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --arch agx-orin
 #        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --in-phase
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 1,2 --nums 10
+#        sudo ./experiments/run_k8s_experiments.sh --scenario 1,2 --nums 10 --arch x86
 #
 # Arguments:
 #   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
 #   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
-#   --in-phase              Install NRI plugin & set all phase offsets to 0 (optional)
+#   --arch ARCH             Target architecture: x86 or agx-orin (default: x86)
+#   --no-nri                Disable NRI Plugin deployment (default: enabled)
+#   --in-phase              Set all phase offsets to 0 (optional, requires NRI plugin)
 
 set -e
 
 # =========================================
 # Configuration
 # =========================================
-
 
 # Base directory
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -44,9 +54,15 @@ EXPERIMENTS_DIR=""
 SCENARIOS=""
 NUM_RUNS=10
 EXEC_TIME=30
+ARCH="x86"  # x86 or agx-orin
 ENABLE_PHASE_DAEMON=true
+ENABLE_NRI_PLUGIN=true  # Default: NRI plugin enabled
 IN_PHASE=false
-INSTALL_NRI_PLUGIN=false
+
+# AGX Orin SSH Configuration
+ORIN_SSH_HOST="rtos-orin1@147.46.89.166"
+ORIN_SSH_PORT="50023"
+ORIN_WORKSPACE="/home/rtos-orin1/workspace/RTACC"
 
 # Core assignments
 declare -A CORE_ASSIGNMENTS=(
@@ -68,22 +84,34 @@ declare -A CORE_ASSIGNMENTS=(
 
 print_usage() {
     cat << EOF
-Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--in-phase]
+Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--arch <arch>] [--no-nri] [--in-phase]
 
 Arguments:
   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
-  --in-phase              Install NRI plugin & set all phase offsets to 0 (optional)
+  --arch ARCH             Target architecture: x86 or agx-orin (default: x86)
+  --no-nri                Disable NRI Plugin deployment (default: enabled)
+  --in-phase              Set all phase offsets to 0 (optional, requires NRI plugin)
 
 Behavior:
-  - Default (no options): Deploy phase daemon WITHOUT NRI plugin (no communication)
-  - --in-phase:          Deploy phase daemon WITH NRI plugin + set phase offsets to 0
+  - Default (no options):     NRI plugin enabled, deploy with calculated phase offsets
+  - --no-nri:                 NRI plugin disabled (no phase alignment)
+  - --in-phase:               NRI plugin enabled, all phase offsets set to 0
+
+Architecture Support:
+  - x86:       Local x86 machine (uses local kubectx 'default')
+  - agx-orin:  NVIDIA AGX Orin via SSH (uses kubectx 'agx-orin')
+
+Environment Setup:
+  - x86:       Runs local realtime setup script
+  - agx-orin:  Runs realtime setup via SSH on remote AGX Orin
 
 Examples:
-  sudo $0 --scenario 1 --nums 10
-  sudo $0 --scenario 2 --nums 5
-  sudo $0 --scenario 1,2 --nums 20
-  sudo $0 --scenario 1 --nums 10 --in-phase
+  sudo $0 --scenario 1 --nums 10                           # Default: NRI enabled
+  sudo $0 --scenario 2 --nums 5 --no-nri                   # NRI disabled
+  sudo $0 --scenario 1,2 --nums 20 --arch agx-orin         # AGX Orin, NRI enabled
+  sudo $0 --scenario 1 --nums 10 --in-phase                # In-phase mode with NRI
+  sudo $0 --scenario 1 --nums 10 --no-nri --in-phase       # Error: --in-phase requires NRI
 
 Scenarios:
   1: Quick Deployment - Deploy all tasks once per run
@@ -122,9 +150,20 @@ while [[ $# -gt 0 ]]; do
             NUM_RUNS="$2"
             shift 2
             ;;
+        --arch)
+            ARCH="$2"
+            if [[ "$ARCH" != "x86" && "$ARCH" != "agx-orin" ]]; then
+                log_error "Invalid architecture: $ARCH (must be x86 or agx-orin)"
+                exit 1
+            fi
+            shift 2
+            ;;
+        --no-nri)
+            ENABLE_NRI_PLUGIN=false
+            shift
+            ;;
         --in-phase)
             IN_PHASE=true
-            INSTALL_NRI_PLUGIN=true
             shift
             ;;
         *)
@@ -133,6 +172,12 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Validate: --in-phase requires NRI plugin
+if [ "$IN_PHASE" = true ] && [ "$ENABLE_NRI_PLUGIN" = false ]; then
+    log_error "--in-phase requires NRI plugin to be enabled (remove --no-nri flag)"
+    exit 1
+fi
 
 if [ -z "$SCENARIOS" ]; then
     log_error "Missing required argument: --scenario"
@@ -148,98 +193,62 @@ for scenario in $(echo "$SCENARIOS" | tr ',' ' '); do
 done
 
 # =========================================
-# NRI Plugin Management Functions
+# Architecture Setup Functions
 # =========================================
 
-# NRI plugin binary path (pre-built)
-NRI_PLUGIN_SOURCE="$PHASE_HOOKS_DIR/01-nri-phase-hook"
-NRI_PLUGIN_DEST="/opt/nri/plugins/01-nri-phase-hook"
+setup_environment() {
+    log_info "Setting up environment for architecture: $ARCH"
 
-build_nri_plugin() {
-    log_info "Building NRI phase hook plugin..."
+    case "$ARCH" in
+        x86)
+            log_info "Setting up x86 environment (local machine)..."
 
-    # Check if phase-system directory exists
-    if [ ! -d "$PHASE_HOOKS_DIR" ]; then
-        log_error "Phase hooks directory not found: $PHASE_HOOKS_DIR"
+            # 1. Setup realtime environment
+            log_info "Running realtime setup for x86..."
+            if ! sudo "$BASE_DIR/scripts/setup/rtacc-realtime-setup.sh" --arch x86; then
+                log_error "Failed to run realtime setup for x86"
+                return 1
+            fi
+            log_success "x86 environment setup complete"
+            ;;
+
+        agx-orin)
+            log_info "Setting up agx-orin environment (local machine)..."
+
+            log_info "Running realtime setup for agx-orin..."
+            if ! sudo "$BASE_DIR/scripts/setup/rtacc-realtime-setup.sh" --arch agx-orin; then
+                log_error "Failed to run realtime setup for agx-orin"
+                return 1
+            fi
+
+
+            log_success "AGX Orin environment setup complete"
+            ;;
+    esac
+
+    return 0
+}
+
+update_configmap_arch() {
+    log_info "Updating ConfigMap with ARCH: $ARCH"
+
+    local temp_configmap=$(mktemp)
+
+    # Get current configmap and update ARCH field
+    kubectl get configmap global-env -n $NAMESPACE -o yaml | \
+        sed "s/^  ARCH: .*/  ARCH: \"$ARCH\"/" > "$temp_configmap"
+
+    if ! kubectl apply -f "$temp_configmap"; then
+        log_error "Failed to update ConfigMap with ARCH: $ARCH"
+        rm "$temp_configmap"
         return 1
     fi
 
-    # Change to phase-system/hooks directory
-    pushd "$PHASE_HOOKS_DIR" > /dev/null
-
-    # Build NRI plugin
-    log_info "Building NRI plugin binary..."
-    if ! go build -o 01-nri-phase-hook main.go; then
-        log_error "Failed to build NRI plugin"
-        popd > /dev/null
-        return 1
-    fi
-
-    popd > /dev/null
-    log_success "NRI plugin built at $NRI_PLUGIN_SOURCE"
+    rm "$temp_configmap"
+    log_success "ConfigMap updated with ARCH: $ARCH"
     return 0
 }
 
-install_nri_plugin() {
-    log_info "Installing NRI plugin to /opt/nri/plugins/..."
-
-    # Check if source binary exists
-    if [ ! -f "$NRI_PLUGIN_SOURCE" ]; then
-        log_error "NRI plugin binary not found at $NRI_PLUGIN_SOURCE"
-        log_info "Building NRI plugin first..."
-        if ! build_nri_plugin; then
-            return 1
-        fi
-    fi
-
-    # Create directory and copy binary
-    sudo mkdir -p /opt/nri/plugins
-
-    # Stop services
-    log_info "Stopping k3s and containerd services..."
-    sudo systemctl stop k3s || true
-    sudo systemctl stop containerd || true
-
-    # Copy binary
-    sudo cp "$NRI_PLUGIN_SOURCE" "$NRI_PLUGIN_DEST"
-    sudo chmod 755 "$NRI_PLUGIN_DEST"
-
-    # Restart services
-    log_info "Restarting k3s and containerd services..."
-    sudo systemctl start containerd || true
-    sudo systemctl start k3s || true
-
-    sleep 5  # Wait for services to stabilize
-
-    log_success "NRI plugin installed at $NRI_PLUGIN_DEST"
-    return 0
-}
-
-delete_nri_plugin() {
-    log_info "Deleting NRI phase hook plugin..."
-
-    # Stop services
-    log_info "Stopping k3s and containerd services..."
-    sudo systemctl stop k3s || true
-    sudo systemctl stop containerd || true
-
-    # Remove binary
-    if [ -f "$NRI_PLUGIN_DEST" ]; then
-        sudo rm -f "$NRI_PLUGIN_DEST"
-        log_success "NRI plugin deleted from $NRI_PLUGIN_DEST"
-    else
-        log_warn "NRI plugin not found at $NRI_PLUGIN_DEST"
-    fi
-
-    # Restart services
-    log_info "Restarting k3s and containerd services..."
-    sudo systemctl start containerd || true
-    sudo systemctl start k3s || true
-
-    sleep 5  # Wait for services to stabilize
-
-    return 0
-}
 
 # =========================================
 # Cleanup Handler
@@ -277,44 +286,48 @@ trap cleanup SIGINT SIGTERM
 setup_infrastructure() {
     log_info "Setting up K8s infrastructure..."
 
-    # Handle NRI plugin based on options
-    if [ "$INSTALL_NRI_PLUGIN" = true ]; then
-        log_info "Installing NRI plugin (--in-phase mode)..."
-        if ! install_nri_plugin; then
-            log_error "Failed to install NRI plugin"
-            return 1
-        fi
-    else
-        log_info "Removing NRI plugin (phase daemon will NOT communicate)..."
-        delete_nri_plugin || true
+    # 1. Setup environment based on architecture
+    log_info "Step 1: Setting up environment for $ARCH..."
+    if ! setup_environment; then
+        log_error "Failed to setup environment"
+        return 1
     fi
 
     sleep 2
 
-    # Call deploy-setup.sh for base infrastructure
-    log_info "Calling deploy-setup.sh for base infrastructure..."
-    if [ "$IN_PHASE" = true ]; then
-        # IN_PHASE mode: deploy phase daemon with all offsets set to 0
-        # We'll modify the ConfigMap after deployment
-        if ! "$K8S_DIR/deploy-setup.sh" --phase-daemon; then
-            log_error "Infrastructure setup failed"
-            return 1
-        fi
+    # 2. Call deploy-setup.sh for base infrastructure
+    log_info "Step 2: Calling deploy-setup.sh for base infrastructure..."
 
-        # Modify phase-offsets ConfigMap to set all offsets to 0
-        log_info "Updating phase offsets to 0 for in-phase mode..."
+    # Build deploy-setup.sh command
+    local deploy_setup_cmd="$K8S_DIR/deploy-setup.sh --phase-daemon"
+
+    # Add NRI plugin flag if disabled
+    if [ "$ENABLE_NRI_PLUGIN" = false ]; then
+        deploy_setup_cmd="$deploy_setup_cmd --no-nri"
+    fi
+
+    if ! $deploy_setup_cmd; then
+        log_error "Infrastructure setup failed"
+        return 1
+    fi
+
+    # 3. Modify phase offsets if in-phase mode
+    if [ "$IN_PHASE" = true ]; then
+        log_info "Step 3: Updating phase offsets to 0 for in-phase mode..."
         local temp_configmap=$(mktemp)
         kubectl get configmap phase-offsets -n $NAMESPACE -o yaml | \
             sed 's/^\([[:space:]]*[a-z-]*\.phase:[[:space:]]*\)"[0-9]*"/\1"0"/' > "$temp_configmap"
         kubectl apply -f "$temp_configmap"
         rm "$temp_configmap"
         log_success "Phase offsets set to 0 (in-phase mode)"
-    else
-        # Default mode: deploy phase daemon with calculated offsets
-        if ! "$K8S_DIR/deploy-setup.sh" --phase-daemon; then
-            log_error "Infrastructure setup failed"
-            return 1
-        fi
+    fi
+
+    # 4. Update ConfigMap with correct ARCH value
+    log_info "Step 4: Updating ConfigMap with ARCH value..."
+    sleep 2
+    if ! update_configmap_arch; then
+        log_error "Failed to update ConfigMap with ARCH"
+        return 1
     fi
 
     log_success "Infrastructure setup complete"
@@ -671,10 +684,9 @@ main() {
     local experiment_name="experiment_${timestamp}"
 
     # Add suffix based on options
+    experiment_name="${experiment_name}_${ARCH}"
     if [ "$IN_PHASE" = true ]; then
-        experiment_name="${experiment_name}_phase-daemon_with-nri_in-phase"
-    else
-        experiment_name="${experiment_name}_phase-daemon_no-nri"
+        experiment_name="${experiment_name}_in-phase"
     fi
 
     EXPERIMENTS_DIR="$EXPERIMENTS_BASE_DIR/$experiment_name"
@@ -682,12 +694,13 @@ main() {
     log_info "========================================"
     log_info "K8s Experiment Runner"
     log_info "========================================"
+    log_info "Architecture: $ARCH"
     log_info "Scenarios: $SCENARIOS"
     log_info "Runs per scenario: $NUM_RUNS"
     log_info "Execution time per run: ${EXEC_TIME}s"
     log_info "Phase Daemon: Enabled (Always)"
-    log_info "NRI Plugin: $( [ "$INSTALL_NRI_PLUGIN" = true ] && echo "Installed" || echo "Not Installed" )"
-    log_info "In-Phase Mode: $IN_PHASE"
+    log_info "NRI Plugin: $( [ "$ENABLE_NRI_PLUGIN" = true ] && echo "Enabled" || echo "Disabled" )"
+    log_info "In-Phase Mode: $( [ "$IN_PHASE" = true ] && echo "Yes (offsets=0)" || echo "No (calculated offsets)" )"
     log_info "Results directory: $EXPERIMENTS_DIR"
     log_info "========================================"
     echo ""

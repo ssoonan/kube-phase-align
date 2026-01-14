@@ -29,8 +29,6 @@ spec:
         volumeMounts:
         - name: shm
           mountPath: /dev/shm/rtacc
-        - name: phase-hook
-          mountPath: /opt/nri/hooks
         - name: config
           mountPath: /app/config
           readOnly: true
@@ -46,9 +44,6 @@ spec:
       - name: shm
         persistentVolumeClaim:
           claimName: rtacc-shm-pvc
-      - name: phase-hook
-        persistentVolumeClaim:
-          claimName: nri-hooks-pvc
       - name: config
         persistentVolumeClaim:
           claimName: rtacc-config-pvc

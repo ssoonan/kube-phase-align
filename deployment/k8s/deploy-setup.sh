@@ -8,6 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NAMESPACE="rtacc"
 ENABLE_PHASE_DAEMON=false
+ENABLE_NRI_PLUGIN=true  # Default: NRI plugin enabled
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -16,9 +17,32 @@ while [[ $# -gt 0 ]]; do
             ENABLE_PHASE_DAEMON=true
             shift
             ;;
+        --nri)
+            ENABLE_NRI_PLUGIN=true
+            shift
+            ;;
+        --no-nri)
+            ENABLE_NRI_PLUGIN=false
+            shift
+            ;;
+        --help|-h)
+            echo "Usage: $0 [OPTIONS]"
+            echo ""
+            echo "Options:"
+            echo "  --phase-daemon     Enable Phase Daemon deployment (default: disabled)"
+            echo "  --nri              Enable NRI Plugin deployment (default: enabled)"
+            echo "  --no-nri           Disable NRI Plugin deployment"
+            echo "  --help, -h         Show this help message"
+            echo ""
+            echo "Examples:"
+            echo "  $0                            # Default: NRI enabled, Phase Daemon disabled"
+            echo "  $0 --phase-daemon             # Phase Daemon enabled, NRI enabled"
+            echo "  $0 --phase-daemon --no-nri    # Phase Daemon enabled, NRI disabled"
+            exit 0
+            ;;
         *)
-            echo "Unknown option: $1"
-            echo "Usage: $0 [--phase-daemon]"
+            echo "[ERROR] Unknown option: $1"
+            echo "Use $0 --help for usage information"
             exit 1
             ;;
     esac
@@ -30,6 +54,7 @@ echo "==========================================="
 echo ""
 echo "PROJECT_ROOT: $PROJECT_ROOT"
 echo "Phase Daemon: $ENABLE_PHASE_DAEMON"
+echo "NRI Plugin: $ENABLE_NRI_PLUGIN"
 echo ""
 
 # Check prerequisites
@@ -104,8 +129,9 @@ echo "Step 7: Creating logger service..."
 kubectl apply -f "$SCRIPT_DIR/04-logger-service.yaml"
 sleep 1
 
-# Step 7.5: Create PV, PVC for shm, hooks
-echo "Step 7: Creating PV, PVC for shm, hooks..."
+# Step 7.5: Create PV for shm
+echo ""
+echo "Step 7.5: Creating PV for shm..."
 
 # Clean up Released PVs by removing claimRef (if exists)
 echo "Checking for Released PVs and cleaning up claimRef..."
@@ -117,17 +143,30 @@ for pv_name in rtacc-shm-pv nri-hooks-pv; do
     fi
 done
 
-kubectl apply -f "$SCRIPT_DIR/14-shm-pv.yaml"
-kubectl apply -f "$SCRIPT_DIR/15-nri-hooks-pv.yaml"
+kubectl apply -f "$SCRIPT_DIR/11-shm-pv.yaml"
 
-# Step 8: Deploy logger
+# Step 8: Deploy NRI Plugin (if enabled)
+if [ "$ENABLE_NRI_PLUGIN" = true ]; then
+    echo ""
+    echo "Step 8: Deploying NRI Plugin..."
+    kubectl apply -f "$SCRIPT_DIR/12-nri-phase-hook-daemonset.yaml"
+    sleep 1
+    echo "[✓] NRI Plugin DaemonSet deployed"
+else
+    echo ""
+    echo "Step 8: Skipping NRI Plugin deployment (--no-nri)"
+fi
+
+# Step 9: Deploy logger
+echo ""
+echo "Step 9: Deploying logger..."
 kubectl apply -f "$SCRIPT_DIR/10-logger-deployment.yaml"
 sleep 2
 
-# Step 9: Deploy Phase Daemon (if enabled)
+# Step 10: Deploy Phase Daemon (if enabled)
 if [ "$ENABLE_PHASE_DAEMON" = true ]; then
     echo ""
-    echo "Step 9: Deploying Phase Daemon..."
+    echo "Step 10: Deploying Phase Daemon..."
 
     echo "  Creating Phase Daemon RBAC..."
     kubectl apply -f "$SCRIPT_DIR/07-phase-daemon-rbac.yaml"
