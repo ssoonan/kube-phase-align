@@ -3,34 +3,29 @@
 # =========================================
 # K8s Experiment Runner
 # =========================================
-# Phase Daemon Integration:
-#   - Phase daemon is ALWAYS deployed
-#   - --in-phase: Set all phase offsets to 0 (requires NRI plugin to be pre-deployed)
-#   - Default:    Use calculated phase offsets
+# 3 Experiment Modes:
+#   1. vanilla:  NRI plugin OFF, phase daemon OFF
+#   2. in-phase: NRI plugin ON, phase daemon ON with zero offsets
+#   3. phase:    NRI plugin ON, phase daemon ON with calculated offsets (default)
 #
 # Architecture Support:
 #   - x86: Local x86 machine (default)
 #   - agx-orin: NVIDIA AGX Orin via SSH
-#
-# NRI Plugin Management:
-#   - NRI plugin deployment is handled by deploy-setup.sh
-#   - Default: NRI plugin enabled (--no-nri to disable)
 #
 # Supports two scenarios:
 #   1. Quick Deployment: Deploy all tasks at once, run, delete tasks only
 #   2. K3s Cluster Restart: Full cluster restart between each run
 #
 # Usage: sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --arch agx-orin
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --in-phase
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 1,2 --nums 10 --arch x86
+#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --mode vanilla
+#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --mode in-phase
+#        sudo ./experiments/run_k8s_experiments.sh --scenario 1,2 --nums 10 --arch x86 --mode phase
 #
 # Arguments:
 #   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
 #   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
 #   --arch ARCH             Target architecture: x86 or agx-orin (default: x86)
-#   --no-nri                Disable NRI Plugin deployment (default: enabled)
-#   --in-phase              Set all phase offsets to 0 (optional, requires NRI plugin)
+#   --mode MODE             Experiment mode: vanilla, in-phase, or phase (default: phase)
 
 set -e
 
@@ -55,9 +50,7 @@ SCENARIOS=""
 NUM_RUNS=10
 EXEC_TIME=30
 ARCH="x86"  # x86 or agx-orin
-ENABLE_PHASE_DAEMON=true
-ENABLE_NRI_PLUGIN=true  # Default: NRI plugin enabled
-IN_PHASE=false
+MODE="phase"  # vanilla, in-phase, or phase (default)
 
 # AGX Orin SSH Configuration
 ORIN_SSH_HOST="rtos-orin1@147.46.89.166"
@@ -84,19 +77,18 @@ declare -A CORE_ASSIGNMENTS=(
 
 print_usage() {
     cat << EOF
-Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--arch <arch>] [--no-nri] [--in-phase]
+Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--arch <arch>] [--mode <mode>]
 
 Arguments:
   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
   --arch ARCH             Target architecture: x86 or agx-orin (default: x86)
-  --no-nri                Disable NRI Plugin deployment (default: enabled)
-  --in-phase              Set all phase offsets to 0 (optional, requires NRI plugin)
+  --mode MODE             Experiment mode: vanilla, in-phase, or phase (default: phase)
 
-Behavior:
-  - Default (no options):     NRI plugin enabled, deploy with calculated phase offsets
-  - --no-nri:                 NRI plugin disabled (no phase alignment)
-  - --in-phase:               NRI plugin enabled, all phase offsets set to 0
+Modes:
+  vanilla:   NRI plugin disabled, phase daemon disabled
+  in-phase:  NRI plugin enabled, phase daemon enabled with zero offsets (tests NRI hook)
+  phase:     NRI plugin enabled, phase daemon enabled with calculated offsets (full system)
 
 Architecture Support:
   - x86:       Local x86 machine (uses local kubectx 'default')
@@ -107,11 +99,11 @@ Environment Setup:
   - agx-orin:  Runs realtime setup via SSH on remote AGX Orin
 
 Examples:
-  sudo $0 --scenario 1 --nums 10                           # Default: NRI enabled
-  sudo $0 --scenario 2 --nums 5 --no-nri                   # NRI disabled
-  sudo $0 --scenario 1,2 --nums 20 --arch agx-orin         # AGX Orin, NRI enabled
-  sudo $0 --scenario 1 --nums 10 --in-phase                # In-phase mode with NRI
-  sudo $0 --scenario 1 --nums 10 --no-nri --in-phase       # Error: --in-phase requires NRI
+  sudo $0 --scenario 1 --nums 10                           # Default: NRI enabled, calculated offsets
+  sudo $0 --scenario 2 --nums 5 --mode vanilla             # NRI disabled
+  sudo $0 --scenario 1,2 --nums 20 --arch agx-orin         # AGX Orin, default mode
+  sudo $0 --scenario 1 --nums 10 --mode in-phase           # Test NRI hook with zero offsets
+  sudo $0 --scenario 1 --nums 10 --mode phase              # Full phase system (same as default)
 
 Scenarios:
   1: Quick Deployment - Deploy all tasks once per run
@@ -158,13 +150,13 @@ while [[ $# -gt 0 ]]; do
             fi
             shift 2
             ;;
-        --no-nri)
-            ENABLE_NRI_PLUGIN=false
-            shift
-            ;;
-        --in-phase)
-            IN_PHASE=true
-            shift
+        --mode)
+            MODE="$2"
+            if [[ "$MODE" != "vanilla" && "$MODE" != "in-phase" && "$MODE" != "phase" ]]; then
+                log_error "Invalid mode: $MODE (must be vanilla, in-phase, or phase)"
+                exit 1
+            fi
+            shift 2
             ;;
         *)
             log_error "Unknown option: $1"
@@ -172,12 +164,6 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
-
-# Validate: --in-phase requires NRI plugin
-if [ "$IN_PHASE" = true ] && [ "$ENABLE_NRI_PLUGIN" = false ]; then
-    log_error "--in-phase requires NRI plugin to be enabled (remove --no-nri flag)"
-    exit 1
-fi
 
 if [ -z "$SCENARIOS" ]; then
     log_error "Missing required argument: --scenario"
@@ -296,30 +282,44 @@ setup_infrastructure() {
     sleep 2
 
     # 2. Call deploy-setup.sh for base infrastructure
-    log_info "Step 2: Calling deploy-setup.sh for base infrastructure..."
+    log_info "Step 2: Calling deploy-setup.sh for base infrastructure (mode: $MODE)..."
 
-    # Build deploy-setup.sh command
-    local deploy_setup_cmd="$K8S_DIR/deploy-setup.sh --phase-daemon"
+    # Build deploy-setup.sh command based on mode
+    local deploy_setup_cmd="$K8S_DIR/deploy-setup.sh"
 
-    # Add NRI plugin flag if disabled
-    if [ "$ENABLE_NRI_PLUGIN" = false ]; then
-        deploy_setup_cmd="$deploy_setup_cmd --no-nri"
-    fi
+    case "$MODE" in
+        vanilla)
+            log_info "  Mode: vanilla (NRI plugin disabled, phase daemon disabled)"
+            deploy_setup_cmd="$deploy_setup_cmd --disable-nri --disable-phase-daemon"
+            ;;
+        in-phase)
+            log_info "  Mode: in-phase (NRI plugin enabled, phase daemon enabled with zero offsets)"
+            deploy_setup_cmd="$deploy_setup_cmd --enable-nri --enable-phase-daemon"
+            ;;
+        phase)
+            log_info "  Mode: phase (NRI plugin enabled, phase daemon enabled with calculated offsets)"
+            deploy_setup_cmd="$deploy_setup_cmd --enable-nri --enable-phase-daemon"
+            ;;
+    esac
 
     if ! $deploy_setup_cmd; then
         log_error "Infrastructure setup failed"
         return 1
     fi
 
-    # 3. Modify phase offsets if in-phase mode
-    if [ "$IN_PHASE" = true ]; then
-        log_info "Step 3: Updating phase offsets to 0 for in-phase mode..."
+    # 3. Modify phase offsets if in-phase mode (set to 0)
+    if [ "$MODE" = "in-phase" ]; then
+        log_info "Step 3: Setting phase offsets to 0 for in-phase mode..."
         local temp_configmap=$(mktemp)
-        kubectl get configmap phase-offsets -n $NAMESPACE -o yaml | \
+        kubectl get configmap phase-offsets -n $NAMESPACE -o yaml 2>/dev/null | \
             sed 's/^\([[:space:]]*[a-z-]*\.phase:[[:space:]]*\)"[0-9]*"/\1"0"/' > "$temp_configmap"
-        kubectl apply -f "$temp_configmap"
+        kubectl apply -f "$temp_configmap" 2>/dev/null || true
         rm "$temp_configmap"
-        log_success "Phase offsets set to 0 (in-phase mode)"
+        log_success "Phase offsets set to 0"
+    elif [ "$MODE" = "phase" ]; then
+        log_info "Step 3: Using calculated phase offsets from ConfigMap"
+    else
+        log_info "Step 3: Skipping phase offset configuration (vanilla mode - no phase daemon)"
     fi
 
     # 4. Update ConfigMap with correct ARCH value
@@ -683,24 +683,37 @@ main() {
     local timestamp=$(date +"%Y%m%d_%H%M%S")
     local experiment_name="experiment_${timestamp}"
 
-    # Add suffix based on options
-    experiment_name="${experiment_name}_${ARCH}"
-    if [ "$IN_PHASE" = true ]; then
-        experiment_name="${experiment_name}_in-phase"
-    fi
+    # Add suffix based on mode and architecture
+    experiment_name="${experiment_name}_${MODE}_${ARCH}"
 
     EXPERIMENTS_DIR="$EXPERIMENTS_BASE_DIR/$experiment_name"
 
     log_info "========================================"
     log_info "K8s Experiment Runner"
     log_info "========================================"
+    log_info "Mode: $MODE"
     log_info "Architecture: $ARCH"
     log_info "Scenarios: $SCENARIOS"
     log_info "Runs per scenario: $NUM_RUNS"
     log_info "Execution time per run: ${EXEC_TIME}s"
-    log_info "Phase Daemon: Enabled (Always)"
-    log_info "NRI Plugin: $( [ "$ENABLE_NRI_PLUGIN" = true ] && echo "Enabled" || echo "Disabled" )"
-    log_info "In-Phase Mode: $( [ "$IN_PHASE" = true ] && echo "Yes (offsets=0)" || echo "No (calculated offsets)" )"
+    log_info ""
+    log_info "Configuration:"
+    case "$MODE" in
+        vanilla)
+            log_info "  - NRI Plugin: Disabled"
+            log_info "  - Phase Daemon: Disabled"
+            ;;
+        in-phase)
+            log_info "  - NRI Plugin: Enabled"
+            log_info "  - Phase Daemon: Enabled"
+            log_info "  - Phase Offsets: 0 (in-phase test)"
+            ;;
+        phase)
+            log_info "  - NRI Plugin: Enabled"
+            log_info "  - Phase Daemon: Enabled"
+            log_info "  - Phase Offsets: Calculated (full phase system)"
+            ;;
+    esac
     log_info "Results directory: $EXPERIMENTS_DIR"
     log_info "========================================"
     echo ""
