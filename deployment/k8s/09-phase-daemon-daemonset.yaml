@@ -21,6 +21,7 @@ spec:
       - name: daemon
         image: ghcr.io/snu-rtos/rtacc:phase-daemon
         imagePullPolicy: Always
+        command: ["/usr/local/bin/phase-daemon"]
         args:
         - "-namespace=rtacc"
         - "-socket=/dev/shm/rtacc/phase-daemon.sock"
