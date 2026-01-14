@@ -5,8 +5,11 @@
 set -e
 
 LOG_TAG="rtacc-realtime"
-CPU_FREQ_KHZ=1710080  # 1.71 GHz
-# CPU_FREQ_KHZ=2900000  # 1.71 GHz
+
+# Default architecture
+ARCH="x86"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HARDWARE_CONFIG="${SCRIPT_DIR}/../config/hardware.yaml"
 
 log_info() {
     echo "[${LOG_TAG}] $1"
@@ -16,6 +19,68 @@ log_info() {
 log_error() {
     echo "[${LOG_TAG}] ERROR: $1" >&2
     logger -t "${LOG_TAG}" -p err "$1"
+}
+
+# Parse command line arguments
+parse_arguments() {
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --arch)
+                ARCH="$2"
+                shift 2
+                ;;
+            --config)
+                HARDWARE_CONFIG="$2"
+                shift 2
+                ;;
+            --help)
+                print_usage
+                exit 0
+                ;;
+            *)
+                log_error "Unknown option: $1"
+                print_usage
+                exit 1
+                ;;
+        esac
+    done
+}
+
+print_usage() {
+    echo "Usage: $0 [OPTIONS]"
+    echo ""
+    echo "Options:"
+    echo "  --arch ARCH              Architecture (aadp, x86, agx-orin, rpi4). Default: x86"
+    echo "  --config PATH            Path to hardware.yaml. Default: ../config/hardware.yaml"
+    echo "  --help                   Show this help message"
+    echo ""
+    echo "Examples:"
+    echo "  $0 --arch aadp"
+    echo "  $0 --arch agx-orin --config /path/to/hardware.yaml"
+}
+
+# Get CPU frequency from hardware.yaml based on architecture
+get_cpu_frequency() {
+    local arch="$1"
+
+    if [[ ! -f "$HARDWARE_CONFIG" ]]; then
+        log_error "Hardware config not found: $HARDWARE_CONFIG"
+        return 1
+    fi
+
+    # Parse YAML to extract cpu_frequency_hz for the given architecture
+    # Format: architectures -> arch -> cpu_frequency_hz
+    local freq_hz=$(grep -A 4 "^  ${arch}:" "$HARDWARE_CONFIG" | grep "cpu_frequency_hz:" | awk '{print $2}')
+
+    if [[ -z "$freq_hz" ]]; then
+        log_error "Architecture '$arch' not found in $HARDWARE_CONFIG"
+        return 1
+    fi
+
+    # Convert from Hz to kHz (divide by 1000)
+    local freq_khz=$((freq_hz / 1000))
+
+    echo "$freq_khz"
 }
 
 # Enable unlimited RT scheduling
@@ -100,7 +165,18 @@ configure_cpu_frequency() {
 
 # Main
 main() {
+    # Parse command line arguments
+    parse_arguments "$@"
+
+    # Retrieve CPU frequency from hardware.yaml
+    CPU_FREQ_KHZ=$(get_cpu_frequency "$ARCH")
+    if [[ $? -ne 0 ]]; then
+        exit 1
+    fi
+
     log_info "Starting RTACC real-time configuration"
+    log_info "Architecture: $ARCH"
+    log_info "CPU Frequency: $CPU_FREQ_KHZ kHz ($(echo "scale=2; $CPU_FREQ_KHZ / 1000000" | bc) GHz)"
 
     configure_rt_scheduler
     configure_cpu_frequency
