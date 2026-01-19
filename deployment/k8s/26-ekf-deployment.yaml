@@ -21,7 +21,7 @@ spec:
       containers:
       - name: ekf
         image: ghcr.io/snu-rtos/rtacc:latest
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Always
         command: ["/app/main", "/app/config/tasks/ekf.yaml"]
         envFrom:
         - configMapRef:
@@ -29,9 +29,6 @@ spec:
         volumeMounts:
         - name: shm
           mountPath: /dev/shm/rtacc
-        - name: phase-hook
-          mountPath: /opt/nri/hooks
-          readOnly: true
         - name: config
           mountPath: /app/config
           readOnly: true
@@ -47,9 +44,6 @@ spec:
       - name: shm
         persistentVolumeClaim:
           claimName: rtacc-shm-pvc
-      - name: phase-hook
-        persistentVolumeClaim:
-          claimName: nri-hooks-pvc
       - name: config
         persistentVolumeClaim:
           claimName: rtacc-config-pvc

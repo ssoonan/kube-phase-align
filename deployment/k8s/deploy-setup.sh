@@ -7,18 +7,48 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NAMESPACE="rtacc"
-ENABLE_PHASE_DAEMON=false
+ENABLE_PHASE_DAEMON=true   # Default: Phase Daemon enabled
+ENABLE_NRI_PLUGIN=true     # Default: NRI plugin enabled
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --phase-daemon)
+        --enable-phase-daemon)
             ENABLE_PHASE_DAEMON=true
             shift
             ;;
+        --disable-phase-daemon)
+            ENABLE_PHASE_DAEMON=false
+            shift
+            ;;
+        --enable-nri)
+            ENABLE_NRI_PLUGIN=true
+            shift
+            ;;
+        --disable-nri)
+            ENABLE_NRI_PLUGIN=false
+            shift
+            ;;
+        --help|-h)
+            echo "Usage: $0 [OPTIONS]"
+            echo ""
+            echo "Options:"
+            echo "  --enable-phase-daemon   Enable Phase Daemon deployment (default)"
+            echo "  --disable-phase-daemon  Disable Phase Daemon deployment"
+            echo "  --enable-nri            Enable NRI Plugin deployment (default)"
+            echo "  --disable-nri           Disable NRI Plugin deployment"
+            echo "  --help, -h              Show this help message"
+            echo ""
+            echo "Examples:"
+            echo "  $0                                           # Default: Phase Daemon + NRI enabled"
+            echo "  $0 --disable-nri                            # Phase Daemon enabled, NRI disabled"
+            echo "  $0 --disable-phase-daemon                   # Phase Daemon disabled, NRI enabled"
+            echo "  $0 --disable-phase-daemon --disable-nri     # Both disabled"
+            exit 0
+            ;;
         *)
-            echo "Unknown option: $1"
-            echo "Usage: $0 [--phase-daemon]"
+            echo "[ERROR] Unknown option: $1"
+            echo "Use $0 --help for usage information"
             exit 1
             ;;
     esac
@@ -29,7 +59,8 @@ echo "  rtacc Kubernetes Infrastructure Setup"
 echo "==========================================="
 echo ""
 echo "PROJECT_ROOT: $PROJECT_ROOT"
-echo "Phase Daemon: $ENABLE_PHASE_DAEMON"
+echo "Phase Daemon: $( [ "$ENABLE_PHASE_DAEMON" = true ] && echo "enabled" || echo "disabled" )"
+echo "NRI Plugin: $( [ "$ENABLE_NRI_PLUGIN" = true ] && echo "enabled" || echo "disabled" )"
 echo ""
 
 # Check prerequisites
@@ -104,19 +135,49 @@ echo "Step 7: Creating logger service..."
 kubectl apply -f "$SCRIPT_DIR/04-logger-service.yaml"
 sleep 1
 
-# Step 7.5: Create PV, PVC for shm, hooks
-echo "Step 7: Creating PV, PVC for shm, hooks..."
-kubectl apply -f "$SCRIPT_DIR/14-shm-pv.yaml"
-kubectl apply -f "$SCRIPT_DIR/15-nri-hooks-pv.yaml"
+# Step 7.5: Create PV for shm
+echo ""
+echo "Step 7.5: Creating PV for shm..."
 
-# Step 8: Deploy logger
+# Clean up Released PVs by removing claimRef (if exists)
+echo "Checking for Released PVs and cleaning up claimRef..."
+for pv_name in rtacc-shm-pv nri-hooks-pv; do
+    pv_status=$(kubectl get pv "$pv_name" -o jsonpath='{.status.phase}' 2>/dev/null || echo "NotFound")
+    if [ "$pv_status" = "Released" ]; then
+        echo "  Found Released PV: $pv_name, removing claimRef..."
+        kubectl patch pv "$pv_name" -p '{"spec":{"claimRef": null}}' || true
+    fi
+done
+
+kubectl apply -f "$SCRIPT_DIR/11-shm-pv.yaml"
+
+# Step 8: Deploy or delete NRI Plugin
+if [ "$ENABLE_NRI_PLUGIN" = true ]; then
+    echo ""
+    echo "Step 8: Deploying NRI Plugin..."
+    kubectl apply -f "$SCRIPT_DIR/12-nri-phase-hook-daemonset.yaml"
+    sleep 1
+    echo "[✓] NRI Plugin DaemonSet deployed"
+else
+    echo ""
+    echo "Step 8: Deleting NRI Plugin (--disable-nri)..."
+    kubectl delete daemonset nri-phase-hook -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
+    kubectl delete pv nri-hooks-pv --ignore-not-found=true 2>/dev/null || true
+    kubectl delete pvc nri-hooks-pvc -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
+    sleep 1
+    echo "[✓] NRI Plugin deleted"
+fi
+
+# Step 9: Deploy logger
+echo ""
+echo "Step 9: Deploying logger..."
 kubectl apply -f "$SCRIPT_DIR/10-logger-deployment.yaml"
 sleep 2
 
-# Step 9: Deploy Phase Daemon (if enabled)
+# Step 10: Deploy or delete Phase Daemon
 if [ "$ENABLE_PHASE_DAEMON" = true ]; then
     echo ""
-    echo "Step 9: Deploying Phase Daemon..."
+    echo "Step 10: Deploying Phase Daemon..."
 
     echo "  Creating Phase Daemon RBAC..."
     kubectl apply -f "$SCRIPT_DIR/07-phase-daemon-rbac.yaml"
@@ -132,6 +193,25 @@ if [ "$ENABLE_PHASE_DAEMON" = true ]; then
 
     echo "  Waiting for Phase Daemon DaemonSet..."
     kubectl rollout status daemonset/phase-daemon -n "$NAMESPACE" --timeout=60s || echo "[!] DaemonSet check skipped"
+else
+    echo ""
+    echo "Step 10: Deleting Phase Daemon (--disable-phase-daemon)..."
+
+    echo "  Deleting Phase Daemon DaemonSet..."
+    kubectl delete daemonset phase-daemon -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
+    sleep 1
+
+    echo "  Deleting Phase Offsets ConfigMap..."
+    kubectl delete configmap phase-offsets -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
+    sleep 1
+
+    echo "  Deleting Phase Daemon RBAC..."
+    kubectl delete serviceaccount phase-daemon -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
+    kubectl delete clusterrole phase-daemon-reader --ignore-not-found=true 2>/dev/null || true
+    kubectl delete clusterrolebinding phase-daemon-reader-binding --ignore-not-found=true 2>/dev/null || true
+    sleep 1
+
+    echo "[✓] Phase Daemon deleted"
 fi
 
 echo ""
@@ -140,5 +220,15 @@ echo "  Infrastructure Setup Complete"
 echo "==========================================="
 echo ""
 echo "Namespace and infrastructure ready."
-echo "Next, run: ./deploy-pods.sh [--phase-daemon]"
+if [ "$ENABLE_PHASE_DAEMON" = true ]; then
+    echo "Phase Daemon: deployed"
+else
+    echo "Phase Daemon: disabled"
+fi
+if [ "$ENABLE_NRI_PLUGIN" = true ]; then
+    echo "NRI Plugin: deployed"
+else
+    echo "NRI Plugin: disabled"
+fi
+echo "Next, run: ./deploy-pods.sh"
 echo ""

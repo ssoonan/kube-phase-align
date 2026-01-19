@@ -1,0 +1,33 @@
+# Dockerfile for Phase Daemon
+
+FROM golang:1.24 AS builder
+WORKDIR /build
+
+# Copy Go modules
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Copy daemon source
+COPY cmd/daemon/ ./cmd/daemon/
+COPY pkg/ ./pkg/
+
+# Build daemon
+RUN CGO_ENABLED=0 GOOS=linux go build -o phase-daemon ./cmd/daemon
+
+# Runtime image
+FROM alpine:3.18
+
+# Install runtime dependencies
+RUN apk add --no-cache bash ca-certificates
+
+# Copy daemon binary
+COPY --from=builder /build/phase-daemon /usr/local/bin/
+
+# Set permissions
+RUN chmod 755 /usr/local/bin/phase-daemon
+
+# Create socket directory
+RUN mkdir -p /dev/shm/rtacc
+
+# Run daemon
+CMD ["/usr/local/bin/phase-daemon"]

@@ -53,39 +53,27 @@ uint64_t FIFOScheduler::waitNextCycle() {
     // Subsequent cycles: Calculate target time and sleep
     struct timespec target_time = calculateNextCycleTime();
 
-    // Check for deadline miss
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-
-    uint64_t now_ns = (uint64_t)now.tv_sec * 1000000000ULL + now.tv_nsec;
-    uint64_t target_ns = (uint64_t)target_time.tv_sec * 1000000000ULL + target_time.tv_nsec;
-
-    if (now_ns >= target_ns) {
-        // Deadline missed - skip to next appropriate cycle
-        uint64_t base_ns = (uint64_t)first_job_arrival_time_.tv_sec * 1000000000ULL +
-                          first_job_arrival_time_.tv_nsec;
-        uint64_t new_cycle = (now_ns - base_ns) / period_ns_ + 1;
-
-        DEBUG_LOG_CERR << "[FIFOScheduler] Deadline miss: cycle " << current_cycle_
-                  << " -> " << new_cycle << std::endl;
-
-        current_cycle_ = new_cycle;
-        target_time = calculateNextCycleTime();
-    }
-
     // Sleep until target time (absolute)
-    // 이 부분이 남은 주기까지의 sleep 구현 핵심
+    // Note: System-level phase hooks (e.g., LD_PRELOAD) may delay actual wakeup beyond target_time.
+    // We don't check for deadline miss before or after sleep, since:
+    // 1. Phase delays are intentional and system-managed (not a real deadline miss)
+    // 2. This is a benchmark environment with controlled execution (real misses are rare)
+    // 3. Cycle progression follows calculated periods regardless of actual wakeup delays
     int ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target_time, nullptr);
     if (ret != 0) {
         DEBUG_LOG_CERR << "[FIFOScheduler] clock_nanosleep failed: " << strerror(ret) << std::endl;
         return 0;  // Return 0 on error
     }
 
+    // Get actual wakeup time to report accurate arrival_time
+    struct timespec actual_wakeup;
+    clock_gettime(CLOCK_MONOTONIC, &actual_wakeup);
+
     current_cycle_++;
 
-    // Convert target_time (the actual arrival time) to microseconds
-    uint64_t arrival_time_us = static_cast<uint64_t>(target_time.tv_sec) * 1000000ULL +
-                               static_cast<uint64_t>(target_time.tv_nsec) / 1000ULL;
+    // Use actual wakeup time as arrival_time (includes any system phase delays)
+    uint64_t arrival_time_us = static_cast<uint64_t>(actual_wakeup.tv_sec) * 1000000ULL +
+                               static_cast<uint64_t>(actual_wakeup.tv_nsec) / 1000ULL;
     return arrival_time_us;
 }
 

@@ -91,6 +91,7 @@ void TaskRunner::run() {
     // First job will occur after this point
     while (!shutdown_requested_ && !signal_received_) {
         // Wait for next cycle (first cycle returns immediately without sleep)
+        // 여기서 이미 sleep + 이전 first_job_arrival_time_을 기반으로 계산된 도착 시간을 반환
         uint64_t arrival_time_us = scheduler_->waitNextCycle();
         if (arrival_time_us == 0) {
             WARN_LOG("Scheduler wait failed, exiting");
@@ -146,8 +147,8 @@ void TaskRunner::run() {
         }
         // ===== End of first cycle initialization =====
 
-        // Execute workload with actual arrival time (not scheduler's calculated time)
         try {
+            // 이미 arrival_time_us는 waitNextCycle()에서 actual로 계산된 값
             workload_->execute(arrival_time_us);
         } catch (const std::exception& e) {
             ERROR_LOG("Workload execution failed: %s", e.what());

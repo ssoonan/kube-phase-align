@@ -167,23 +167,6 @@ echo ""
 if [ "$PUSH" = true ]; then
     echo "[✓] Images pushed to registry"
     echo ""
-
-    # Remove images from k3s to force re-pull on next run
-    echo "Step 3: Removing images from k3s (to force re-pull)..."
-    echo ""
-
-    # Remove task-runner images
-    echo "Removing task-runner images from k3s..."
-    sudo k3s ctr images rm "$TASK_RUNNER_TAG_LATEST" 2>/dev/null || true
-    sudo k3s ctr images rm "$TASK_RUNNER_TAG_HASH" 2>/dev/null || true
-
-    # Remove logger images
-    echo "Removing logger images from k3s..."
-    sudo k3s ctr images rm "$LOGGER_TAG_LATEST" 2>/dev/null || true
-    sudo k3s ctr images rm "$LOGGER_TAG_HASH" 2>/dev/null || true
-
-    echo "[✓] Images removed from k3s"
-    echo ""
 fi
 
 echo "=========================================="

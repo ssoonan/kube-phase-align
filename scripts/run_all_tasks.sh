@@ -33,6 +33,7 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="$PROJECT_ROOT/build"
 CONFIG_DIR="$PROJECT_ROOT/config/tasks"
 LOG_DIR="$PROJECT_ROOT/logs"
+# LD_PRELOAD="$PROJECT_ROOT/phase-system/hooks/libphase_hook.so"
 
 # Configuration
 ARCH="${ARCH:-x86}"
@@ -141,6 +142,7 @@ export LOGGER_PORT
 export ENABLE_ASYNC_LOGGING
 export HYPER_PERIOD_MS
 export SHARED_MEMORY_BASE_PATH="/dev/shm/rtacc"
+# export LD_PRELOAD
 
 # Array to store PIDs
 declare -a TASK_PIDS=()
@@ -330,8 +332,9 @@ for task_name in "${!TASK_CONFIGS[@]}"; do
         continue
     fi
 
-    # Set phase offset
+    # Set phase offset and task name
     export OFFSET_FOR_PHASE_MS="$offset"
+    export TASK_NAME="$task_name"
 
     # Launch task in background
     log_file="$LOG_BASE_PATH/${task_name}.log"

@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nri-phase-hook
+  namespace: rtacc
+  labels:
+    app: nri-phase-hook
+spec:
+  selector:
+    matchLabels:
+      app: nri-phase-hook
+  template:
+    metadata:
+      labels:
+        app: nri-phase-hook
+    spec:
+      hostPID: true
+      hostNetwork: true
+      # Init container: Copy .so file to host
+      initContainers:
+      - name: install-hook
+        image: ghcr.io/snu-rtos/rtacc:nri
+        imagePullPolicy: Always
+        command:
+        - sh
+        - -c
+        - |
+          echo "[NRI-PhaseHook] Installing phase hook library and NRI plugins..."
+          mkdir -p /host/opt/nri/hooks /host/opt/nri/plugins
+
+          # Copy hook library
+          cp -v /opt/nri/hooks/libphase_hook.so /host/opt/nri/hooks/
+          chmod 644 /host/opt/nri/hooks/libphase_hook.so
+
+          # Copy NRI plugins (phase-hook + core-binding)
+          cp -v /opt/nri/plugins/01-nri-phase-hook /host/opt/nri/plugins/
+          cp -v /opt/nri/plugins/02-nri-core-binding /host/opt/nri/plugins/
+          chmod 755 /host/opt/nri/plugins/01-nri-phase-hook
+          chmod 755 /host/opt/nri/plugins/02-nri-core-binding
+
+          echo "[NRI-PhaseHook] Installation complete"
+          echo "  Hook: /opt/nri/hooks/libphase_hook.so"
+          echo "  Phase Hook Plugin: /opt/nri/plugins/01-nri-phase-hook"
+          echo "  Core Binding Plugin: /opt/nri/plugins/02-nri-core-binding"
+        volumeMounts:
+        - name: nri-installation
+          mountPath: /host/opt/nri
+        securityContext:
+          privileged: true
+
+      # Main container: Run NRI Phase Hook Plugin
+      containers:
+      - name: nri-phase-hook
+        image: ghcr.io/snu-rtos/rtacc:nri
+        imagePullPolicy: Always
+        command: ["/opt/nri/plugins/01-nri-phase-hook"]
+        env:
+        - name: PHASE_HOOK_LIB_PATH
+          value: "/opt/nri/hooks/libphase_hook.so"
+        - name: TARGET_NAMESPACE
+          value: "rtacc"
+        securityContext:
+          privileged: true
+        volumeMounts:
+        # NRI socket directory (K3s default)
+        - name: nri-sock
+          mountPath: /var/run/nri
+
+      # Sidecar container: Run NRI Core Binding Plugin
+      - name: nri-core-binding
+        image: ghcr.io/snu-rtos/rtacc:nri
+        imagePullPolicy: Always
+        command: ["/opt/nri/plugins/02-nri-core-binding"]
+        securityContext:
+          privileged: true
+        volumeMounts:
+        # NRI socket directory (K3s default)
+        - name: nri-sock
+          mountPath: /var/run/nri
+
+      volumes:
+      # Host path for installation
+      - name: nri-installation
+        hostPath:
+          path: /opt/nri
+          type: DirectoryOrCreate
+
+      # NRI socket for containerd communication
+      - name: nri-sock
+        hostPath:
+          path: /var/run/nri
+          type: DirectoryOrCreate
