@@ -1,105 +1,82 @@
 # Makefile for Phase Hook System
 #
-# Builds multiple approaches for phase alignment:
-#   1. libphase_hook.so         - LD_PRELOAD approach (clock_nanosleep hooking)
-#   2. libphase_hook_sched.so   - LD_PRELOAD approach (sched_setscheduler hooking)
-#   3. libphase_hook_main.so    - LD_PRELOAD approach (main function hooking) [RECOMMENDED]
+# Builds both deployment modes for phase alignment:
+#   1. libphase_hook.so         - LD_PRELOAD library (clock_nanosleep hooking)
+#   2. phase-alignment-hook     - OCI startContainer hook (standalone binary)
 #
 # Usage:
 #   make              - Build all targets
 #   make hook         - Build libphase_hook.so only
-#   make hook-sched   - Build libphase_hook_sched.so only
-#   make hook-main    - Build libphase_hook_main.so only (RECOMMENDED)
+#   make oci-hook     - Build phase-alignment-hook only
 #   make install      - Install to /opt/nri/hooks/ (requires sudo)
 #   make clean        - Remove build artifacts
 
 CC = gcc
 CFLAGS = -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE
 
-# LD_PRELOAD hook library - clock_nanosleep version (shared library)
+# Core logic (shared between both modes)
+CORE_SRC = phase_core.c
+CORE_HDR = phase_core.h
+CORE_OBJ = phase_core.o
+
+# LD_PRELOAD hook library (shared library)
 HOOK_LIB = libphase_hook.so
-HOOK_SRC = libphase_hook.c phase_client.c
-HOOK_OBJS = libphase_hook.o phase_client.o
+HOOK_SRC = libphase_hook.c
+HOOK_OBJ = libphase_hook.o
 HOOK_LDFLAGS = -shared -ldl -lpthread
 
-# LD_PRELOAD hook library - sched_setscheduler version (shared library)
-HOOK_SCHED_LIB = libphase_hook_sched.so
-HOOK_SCHED_SRC = libphase_hook_sched.c phase_client.c
-HOOK_SCHED_OBJS = libphase_hook_sched.o phase_client_sched.o
-HOOK_SCHED_LDFLAGS = -shared -ldl -lpthread
-
-# LD_PRELOAD hook library - main function hooking version (shared library) [RECOMMENDED]
-HOOK_MAIN_LIB = libphase_hook_main.so
-HOOK_MAIN_SRC = libphase_hook_main.c phase_client.c
-HOOK_MAIN_OBJS = libphase_hook_main.o phase_client_main.o
-HOOK_MAIN_LDFLAGS = -shared -ldl -lpthread
+# OCI Hook binary (standalone executable)
+OCI_HOOK_BIN = phase-alignment-hook
+OCI_HOOK_SRC = oci_hook_main.c
+OCI_HOOK_OBJ = oci_hook_main.o
+OCI_HOOK_LDFLAGS = -lpthread
 
 # Installation directory
 INSTALL_DIR = /opt/nri/hooks
 
 # Default target: build all
-all: $(HOOK_LIB) $(HOOK_SCHED_LIB) $(HOOK_MAIN_LIB)
+all: $(HOOK_LIB) $(OCI_HOOK_BIN)
 
-# LD_PRELOAD hook library - clock_nanosleep version
+# Core object (shared by both targets)
+$(CORE_OBJ): $(CORE_SRC) $(CORE_HDR)
+	@echo "Compiling $(CORE_SRC)..."
+	$(CC) $(CFLAGS) -fPIC -c $(CORE_SRC) -o $(CORE_OBJ)
+
+# LD_PRELOAD hook library
 hook: $(HOOK_LIB)
 
-$(HOOK_LIB): $(HOOK_OBJS)
+$(HOOK_LIB): $(CORE_OBJ) $(HOOK_OBJ)
 	@echo "Linking $(HOOK_LIB)..."
-	$(CC) $(HOOK_LDFLAGS) -o $(HOOK_LIB) $(HOOK_OBJS)
+	$(CC) $(HOOK_LDFLAGS) -o $(HOOK_LIB) $(CORE_OBJ) $(HOOK_OBJ)
 	@echo "Build complete: $(HOOK_LIB)"
 	@ls -lh $(HOOK_LIB)
 
-libphase_hook.o: libphase_hook.c phase_client.h
-	@echo "Compiling libphase_hook.c..."
-	$(CC) $(CFLAGS) -fPIC -c libphase_hook.c
+$(HOOK_OBJ): $(HOOK_SRC) $(CORE_HDR)
+	@echo "Compiling $(HOOK_SRC)..."
+	$(CC) $(CFLAGS) -fPIC -c $(HOOK_SRC) -o $(HOOK_OBJ)
 
-phase_client.o: phase_client.c phase_client.h
-	@echo "Compiling phase_client.c (for clock_nanosleep hook)..."
-	$(CC) $(CFLAGS) -fPIC -c phase_client.c -o phase_client.o
+# OCI Hook binary
+oci-hook: $(OCI_HOOK_BIN)
 
-# LD_PRELOAD hook library - sched_setscheduler version
-hook-sched: $(HOOK_SCHED_LIB)
+$(OCI_HOOK_BIN): $(CORE_OBJ) $(OCI_HOOK_OBJ)
+	@echo "Linking $(OCI_HOOK_BIN)..."
+	$(CC) $(OCI_HOOK_LDFLAGS) -o $(OCI_HOOK_BIN) $(CORE_OBJ) $(OCI_HOOK_OBJ)
+	@echo "Build complete: $(OCI_HOOK_BIN)"
+	@ls -lh $(OCI_HOOK_BIN)
 
-$(HOOK_SCHED_LIB): $(HOOK_SCHED_OBJS)
-	@echo "Linking $(HOOK_SCHED_LIB)..."
-	$(CC) $(HOOK_SCHED_LDFLAGS) -o $(HOOK_SCHED_LIB) $(HOOK_SCHED_OBJS)
-	@echo "Build complete: $(HOOK_SCHED_LIB)"
-	@ls -lh $(HOOK_SCHED_LIB)
-
-libphase_hook_sched.o: libphase_hook_sched.c phase_client.h
-	@echo "Compiling libphase_hook_sched.c..."
-	$(CC) $(CFLAGS) -fPIC -c libphase_hook_sched.c
-
-phase_client_sched.o: phase_client.c phase_client.h
-	@echo "Compiling phase_client.c (for sched_setscheduler hook)..."
-	$(CC) $(CFLAGS) -fPIC -c phase_client.c -o phase_client_sched.o
-
-# LD_PRELOAD hook library - main function hooking version [RECOMMENDED]
-hook-main: $(HOOK_MAIN_LIB)
-
-$(HOOK_MAIN_LIB): $(HOOK_MAIN_OBJS)
-	@echo "Linking $(HOOK_MAIN_LIB)..."
-	$(CC) $(HOOK_MAIN_LDFLAGS) -o $(HOOK_MAIN_LIB) $(HOOK_MAIN_OBJS)
-	@echo "Build complete: $(HOOK_MAIN_LIB)"
-	@ls -lh $(HOOK_MAIN_LIB)
-
-libphase_hook_main.o: libphase_hook_main.c phase_client.h
-	@echo "Compiling libphase_hook_main.c..."
-	$(CC) $(CFLAGS) -fPIC -c libphase_hook_main.c
-
-phase_client_main.o: phase_client.c phase_client.h
-	@echo "Compiling phase_client.c (for main hook)..."
-	$(CC) $(CFLAGS) -fPIC -c phase_client.c -o phase_client_main.o
+$(OCI_HOOK_OBJ): $(OCI_HOOK_SRC) $(CORE_HDR)
+	@echo "Compiling $(OCI_HOOK_SRC)..."
+	$(CC) $(CFLAGS) -c $(OCI_HOOK_SRC) -o $(OCI_HOOK_OBJ)
 
 # Clean build artifacts
 clean:
 	@echo "Cleaning build artifacts..."
-	rm -f $(HOOK_LIB) $(HOOK_SCHED_LIB) $(HOOK_MAIN_LIB) *.o
+	rm -f $(HOOK_LIB) $(OCI_HOOK_BIN) *.o
 
 # Install all targets
-install: install-hook install-hook-sched install-hook-main
+install: install-hook install-oci-hook
 
-# Install clock_nanosleep hook only
+# Install LD_PRELOAD hook only
 install-hook: $(HOOK_LIB)
 	@echo "Installing $(HOOK_LIB) to $(INSTALL_DIR)..."
 	mkdir -p $(INSTALL_DIR)
@@ -107,38 +84,25 @@ install-hook: $(HOOK_LIB)
 	@echo "Installation complete:"
 	@ls -lh $(INSTALL_DIR)/$(HOOK_LIB)
 
-# Install sched_setscheduler hook only
-install-hook-sched: $(HOOK_SCHED_LIB)
-	@echo "Installing $(HOOK_SCHED_LIB) to $(INSTALL_DIR)..."
+# Install OCI hook only
+install-oci-hook: $(OCI_HOOK_BIN)
+	@echo "Installing $(OCI_HOOK_BIN) to $(INSTALL_DIR)..."
 	mkdir -p $(INSTALL_DIR)
-	install -m 755 $(HOOK_SCHED_LIB) $(INSTALL_DIR)/$(HOOK_SCHED_LIB)
+	install -m 755 $(OCI_HOOK_BIN) $(INSTALL_DIR)/$(OCI_HOOK_BIN)
 	@echo "Installation complete:"
-	@ls -lh $(INSTALL_DIR)/$(HOOK_SCHED_LIB)
-
-# Install main hook only [RECOMMENDED]
-install-hook-main: $(HOOK_MAIN_LIB)
-	@echo "Installing $(HOOK_MAIN_LIB) to $(INSTALL_DIR)..."
-	mkdir -p $(INSTALL_DIR)
-	install -m 755 $(HOOK_MAIN_LIB) $(INSTALL_DIR)/$(HOOK_MAIN_LIB)
-	@echo "Installation complete:"
-	@ls -lh $(INSTALL_DIR)/$(HOOK_MAIN_LIB)
+	@ls -lh $(INSTALL_DIR)/$(OCI_HOOK_BIN)
 
 # Uninstall all
-uninstall: uninstall-hook uninstall-hook-sched uninstall-hook-main
+uninstall: uninstall-hook uninstall-oci-hook
 
-# Uninstall clock_nanosleep hook only
+# Uninstall LD_PRELOAD hook only
 uninstall-hook:
 	@echo "Removing $(HOOK_LIB)..."
 	rm -f $(INSTALL_DIR)/$(HOOK_LIB)
 
-# Uninstall sched_setscheduler hook only
-uninstall-hook-sched:
-	@echo "Removing $(HOOK_SCHED_LIB)..."
-	rm -f $(INSTALL_DIR)/$(HOOK_SCHED_LIB)
+# Uninstall OCI hook only
+uninstall-oci-hook:
+	@echo "Removing $(OCI_HOOK_BIN)..."
+	rm -f $(INSTALL_DIR)/$(OCI_HOOK_BIN)
 
-# Uninstall main hook only
-uninstall-hook-main:
-	@echo "Removing $(HOOK_MAIN_LIB)..."
-	rm -f $(INSTALL_DIR)/$(HOOK_MAIN_LIB)
-
-.PHONY: all hook hook-sched hook-main clean install install-hook install-hook-sched install-hook-main uninstall uninstall-hook uninstall-hook-sched uninstall-hook-main
+.PHONY: all hook oci-hook clean install install-hook install-oci-hook uninstall uninstall-hook uninstall-oci-hook

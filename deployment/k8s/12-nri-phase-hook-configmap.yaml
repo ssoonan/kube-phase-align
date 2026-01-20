@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nri-phase-hook-config
+  namespace: rtacc
+data:
+  # Deployment mode: oci-hook or ld-preload
+  # Change this value to switch between modes
+  PHASE_HOOK_MODE: "oci-hook"
+
+  # Target namespace for phase alignment (should match current namespace)
+  TARGET_NAMESPACE: "rtacc"
+
+  # Optional: Custom paths (uncomment to override defaults)
+  # OCI_HOOK_PATH: "/opt/nri/hooks/phase-alignment-hook"
+  # LD_PRELOAD_PATH: "/opt/nri/hooks/libphase_hook.so"
