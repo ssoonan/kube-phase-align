@@ -155,7 +155,8 @@ kubectl apply -f "$SCRIPT_DIR/11-shm-pv.yaml"
 if [ "$ENABLE_NRI_PLUGIN" = true ]; then
     echo ""
     echo "Step 8: Deploying NRI Plugin..."
-    kubectl apply -f "$SCRIPT_DIR/12-nri-phase-hook-daemonset.yaml"
+    kubectl apply -f "$SCRIPT_DIR/12-nri-phase-hook-configmap.yaml"
+    kubectl apply -f "$SCRIPT_DIR/13-nri-phase-hook-daemonset.yaml"
     sleep 1
     echo "[✓] NRI Plugin DaemonSet deployed"
 else
