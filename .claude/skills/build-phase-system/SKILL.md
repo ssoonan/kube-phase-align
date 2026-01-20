@@ -20,11 +20,6 @@ phase-system/
 │   │   ├── Dockerfile.nri           # NRI Plugin 이미지 (hook + 2 plugins)
 │   │   ├── Dockerfile.daemon        # Phase Daemon 이미지
 │   │   └── build-images.sh          # 통합 빌드 스크립트
-│   └── k8s/
-│       ├── nri-phase-hook-daemonset.yaml    # NRI DaemonSet
-│       ├── phase-daemon-deployment.yaml     # Phase Daemon Deployment
-│       ├── deploy.sh                        # K8s 배포 스크립트
-│       └── undeploy.sh                      # K8s 제거 스크립트
 ├── hooks/
 │   ├── main.go                      # NRI Phase Hook plugin
 │   ├── phase_client.c/h             # Phase daemon client
@@ -47,12 +42,12 @@ cd phase-system
 
 #### 모든 이미지 빌드 (NRI + Daemon)
 ```bash
-./deployment/docker/build-images.sh all
+./deployment/docker/build-images.sh
 ```
 
 #### NRI Plugin만 빌드
 ```bash
-./deployment/docker/build-images.sh nri
+./deployment/docker/build-images.sh --target nri
 ```
 
 **빌드 결과**:
@@ -64,13 +59,27 @@ cd phase-system
 
 #### Phase Daemon만 빌드
 ```bash
-./deployment/docker/build-images.sh daemon
+./deployment/docker/build-images.sh --target daemon
 ```
 
 **빌드 결과**:
 - Image: `ghcr.io/snu-rtos/rtacc:phase-daemon`
 - 포함 내용:
   - `/usr/local/bin/phase-daemon` (50MB)
+
+#### Arch 선택 (default는 전체 빌드)
+```bash
+# default는 전체 빌드
+./deployment/docker/build-images.sh 
+
+# amd64만 빌드
+./deployment/docker/build-images.sh --arch amd64
+
+# arm64만 빌드
+./deployment/docker/build-images.sh --arch arm64
+```
+
+디버깅을 위한 빌드 단계에선, 사용자 컴퓨터의 아키텍처에 따라 필요한 아키텍처 이미지만 빌드한다.
 
 ---
 
@@ -79,14 +88,17 @@ cd phase-system
 빌드와 동시에 GitHub Container Registry로 push:
 
 ```bash
-# 모든 이미지 빌드 및 push
-./deployment/docker/build-images.sh all true
+# 모든 이미지 빌드 및 push, default는 push 하는 것
+./deployment/docker/build-images.sh 
+
+# 모든 이미지 빌드만 진행, 거의 필요 없음
+./deployment/docker/build-images.sh --no-push
 
 # NRI만 빌드 및 push
-./deployment/docker/build-images.sh nri true
+./deployment/docker/build-images.sh --target nri
 
 # Daemon만 빌드 및 push
-./deployment/docker/build-images.sh daemon true
+./deployment/docker/build-images.sh --target daemon 
 ```
 
 **사전 요구사항**:
@@ -95,32 +107,13 @@ cd phase-system
 
 ---
 
-### 3. K3s에 이미지 Import (로컬 테스트용)
-
-Registry push 대신 로컬 K3s에 직접 import:
-
-```bash
-# NRI 이미지 import
-docker save ghcr.io/snu-rtos/rtacc:nri | sudo k3s ctr images import -
-
-# Daemon 이미지 import
-docker save ghcr.io/snu-rtos/rtacc:phase-daemon | sudo k3s ctr images import -
-```
-
-**확인**:
-```bash
-sudo k3s ctr images list | grep rtacc
-```
-
----
-
 ## K8s 배포 프로세스
 
 ### 1. 전체 배포 (NRI + Daemon)
 
 ```bash
-cd phase-system
-./deployment/k8s/deploy.sh all
+kubectl apply -f deployment/k8s/12-nri-phase-hook-configmap.yaml # oci-hook or ld-preload 선택
+kubectl rollout restart daemonset -n rtacc nri-phase-hook # 바뀐 configmap 및 이미지 새로 pull 따른 재시작
 ```
 
 **배포 내용**:
