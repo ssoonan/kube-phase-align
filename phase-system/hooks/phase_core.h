@@ -6,8 +6,8 @@
  *
  * Key Functions:
  *   - phase_core_query_daemon: Query phase daemon for T0 and phase offset
- *   - phase_core_wait_until: Block until T0 (absolute time)
  *   - phase_core_add_offset: Add nanosecond offset to timespec (with overflow handling)
+ *   - phase_core_timespec_diff_ns: Calculate timespec difference in nanoseconds
  */
 
 #ifndef PHASE_CORE_H
@@ -74,15 +74,6 @@ int phase_core_query_daemon(const char *task_name,
                             const char *socket_path,
                             phase_alignment_result_t *result);
 
-/**
- * Wait until T0 (blocking)
- *
- * @param t0 Target time (absolute, CLOCK_MONOTONIC)
- * @return 0 on success, -1 on error
- *
- * Uses clock_nanosleep(TIMER_ABSTIME) to sleep until the specified time.
- */
-int phase_core_wait_until(const struct timespec *t0);
 
 /**
  * Add nanosecond offset to timespec (with overflow handling)

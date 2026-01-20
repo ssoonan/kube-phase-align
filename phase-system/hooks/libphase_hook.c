@@ -103,13 +103,17 @@ int clock_nanosleep(clockid_t clock_id, int flags,
             DEBUG_LOG("  T0 from daemon:   %ld.%09ld\n", result.t0.tv_sec, result.t0.tv_nsec);
         }
 
-        // Sleep until T0 using phase_core
+        // Sleep until T0 using original clock_nanosleep (bypass hook to avoid recursion)
         DEBUG_LOG("Phase alignment: sleeping until T0=%ld.%09ld\n",
                 result.t0.tv_sec, result.t0.tv_nsec);
 
-        int ret = phase_core_wait_until(&result.t0);
+        int ret = original_clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &result.t0, NULL);
         if (ret != 0) {
-            CRITICAL_LOG("WARNING: Phase alignment failed\n");
+            if (ret == EINTR) {
+                DEBUG_LOG("WARNING: Phase alignment interrupted\n");
+            } else {
+                CRITICAL_LOG("WARNING: Phase alignment sleep failed: %s\n", strerror(ret));
+            }
         } else {
             DEBUG_LOG("Phase alignment complete\n");
         }

@@ -74,8 +74,10 @@ int main(int argc, char *argv[]) {
     // 4. Wait until T0 (blocks container start)
     fprintf(stderr, "[OCIHook] Sleeping until T0...\n");
 
-    if (phase_core_wait_until(&result.t0) != 0) {
-        fprintf(stderr, "[OCIHook] ERROR: Failed to wait until T0\n");
+    // Use clock_nanosleep directly (no hook interception in standalone binary)
+    int ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &result.t0, NULL);
+    if (ret != 0) {
+        fprintf(stderr, "[OCIHook] ERROR: Failed to wait until T0: %s\n", strerror(ret));
         return 1;
     }
 

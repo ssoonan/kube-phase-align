@@ -141,31 +141,6 @@ int phase_core_query_daemon(const char *task_name,
 }
 
 /**
- * Wait until T0 (blocking)
- */
-int phase_core_wait_until(const struct timespec *t0) {
-    if (!t0) {
-        CRITICAL_LOG("Invalid timespec\n");
-        return -1;
-    }
-
-    DEBUG_LOG("Waiting until T0=%ld.%09ld\n", t0->tv_sec, t0->tv_nsec);
-
-    int ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, t0, NULL);
-    if (ret != 0) {
-        if (ret == EINTR) {
-            DEBUG_LOG("WARNING: Wait interrupted\n");
-        } else {
-            CRITICAL_LOG("WARNING: clock_nanosleep failed: %s\n", strerror(ret));
-        }
-        return -1;
-    }
-
-    DEBUG_LOG("Wait complete\n");
-    return 0;
-}
-
-/**
  * Add nanosecond offset to timespec
  */
 void phase_core_add_offset(const struct timespec *base,
