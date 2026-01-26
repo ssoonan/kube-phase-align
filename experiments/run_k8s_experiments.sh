@@ -54,7 +54,7 @@ EXPERIMENTS_DIR=""
 # Default values
 SCENARIOS=""
 NUM_RUNS=10
-EXEC_TIME=30
+EXEC_TIME=120
 ARCH="x86"  # x86 or agx-orin
 MODE="phase"  # vanilla, in-phase, or phase (default)
 HOOK_MODE="ld-preload"  # oci-hook or ld-preload (default)
@@ -157,8 +157,8 @@ while [[ $# -gt 0 ]]; do
             ;;
         --arch)
             ARCH="$2"
-            if [[ "$ARCH" != "x86" && "$ARCH" != "agx-orin" ]]; then
-                log_error "Invalid architecture: $ARCH (must be x86 or agx-orin)"
+            if [[ "$ARCH" != "x86" && "$ARCH" != "agx-orin" && "$ARCH" != "aadp" ]]; then
+                log_error "Invalid architecture: $ARCH (must be x86 or agx-orin or aadp)"
                 exit 1
             fi
             shift 2
@@ -206,33 +206,14 @@ done
 setup_environment() {
     log_info "Setting up environment for architecture: $ARCH"
 
-    case "$ARCH" in
-        x86)
-            log_info "Setting up x86 environment (local machine)..."
+    # Setup realtime environment
+    log_info "Running realtime setup for $ARCH..."
+    if ! sudo "$BASE_DIR/scripts/setup/rtacc-realtime-setup.sh" --arch "$ARCH"; then
+        log_error "Failed to run realtime setup for $ARCH"
+        return 1
+    fi
 
-            # 1. Setup realtime environment
-            log_info "Running realtime setup for x86..."
-            if ! sudo "$BASE_DIR/scripts/setup/rtacc-realtime-setup.sh" --arch x86; then
-                log_error "Failed to run realtime setup for x86"
-                return 1
-            fi
-            log_success "x86 environment setup complete"
-            ;;
-
-        agx-orin)
-            log_info "Setting up agx-orin environment (local machine)..."
-
-            log_info "Running realtime setup for agx-orin..."
-            if ! sudo "$BASE_DIR/scripts/setup/rtacc-realtime-setup.sh" --arch agx-orin; then
-                log_error "Failed to run realtime setup for agx-orin"
-                return 1
-            fi
-
-
-            log_success "AGX Orin environment setup complete"
-            ;;
-    esac
-
+    log_success "$ARCH environment setup complete"
     return 0
 }
 
