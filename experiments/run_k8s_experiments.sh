@@ -476,8 +476,11 @@ collect_logs() {
 clear_logs() {
     log_info "Clearing logs directory..."
     rm -rf "$HOST_LOGS_DIR"/* 2>/dev/null || true
-    rm -rf /dev/shm/rtacc/* 2>/dev/null || true
-    log_success "Logs cleared"
+
+    # Clear /dev/shm/rtacc/* but preserve phase-daemon.sock
+    find /dev/shm/rtacc -mindepth 1 -maxdepth 1 ! -name 'phase-daemon.sock' -exec rm -rf {} + 2>/dev/null || true
+
+    log_success "Logs cleared (phase-daemon.sock preserved)"
 }
 
 # =========================================
