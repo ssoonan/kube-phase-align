@@ -1,8 +1,8 @@
 architectures:
   aadp:
     cpu_frequency_hz: 1700000000   # 1.7 GHz (Neoverse N1 기준)
-    gpu_frequency_hz: 1670000000   # 1.67 GHz (3080 ti 기준)
-    avg_cycles_per_loop: 16        # agx-orin에 맞게 변경, 이후에 다시 변경
+    gpu_frequency_hz: 1215000000   # 1.21 GHz (RTX A4500 Embedded 기준)
+    avg_cycles_per_loop: 16        # AADP 기준 측정값
 
   agx-orin:
     cpu_frequency_hz: 2200000000   # 2.2 GHz

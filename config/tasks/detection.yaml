@@ -24,7 +24,7 @@ runtime:
       type: "GPU"
       ticks:
         - arch: "aadp"
-          ticks: 6786000
+          ticks: 32364000
         - arch: "x86"
           ticks: 174000000
         - arch: "agx-orin"
