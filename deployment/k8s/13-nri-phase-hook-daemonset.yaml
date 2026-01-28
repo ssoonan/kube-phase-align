@@ -26,26 +26,20 @@ spec:
         - sh
         - -c
         - |
-          echo "[NRI-PhaseHook] Installing phase hook binaries and NRI plugins..."
-          mkdir -p /host/opt/nri/hooks /host/opt/nri/plugins
+          echo "[NRI-PhaseHook] Installing phase hook binaries..."
+          mkdir -p /host/opt/nri/hooks
 
-          # Copy hook binaries (both modes)
+          # Copy hook binaries (both modes) - used by task containers
           cp -v /opt/nri/hooks/libphase_hook.so /host/opt/nri/hooks/
           cp -v /opt/nri/hooks/phase-alignment-hook /host/opt/nri/hooks/
           chmod 644 /host/opt/nri/hooks/libphase_hook.so
           chmod 755 /host/opt/nri/hooks/phase-alignment-hook
 
-          # Copy NRI plugins (phase-hook + core-binding)
-          cp -v /opt/nri/plugins/01-nri-phase-hook /host/opt/nri/plugins/
-          cp -v /opt/nri/plugins/02-nri-core-binding /host/opt/nri/plugins/
-          chmod 755 /host/opt/nri/plugins/01-nri-phase-hook
-          chmod 755 /host/opt/nri/plugins/02-nri-core-binding
-
           echo "[NRI-PhaseHook] Installation complete"
           echo "  LD_PRELOAD Library: /opt/nri/hooks/libphase_hook.so"
           echo "  OCI Hook Binary: /opt/nri/hooks/phase-alignment-hook"
-          echo "  Phase Hook Plugin: /opt/nri/plugins/01-nri-phase-hook"
-          echo "  Core Binding Plugin: /opt/nri/plugins/02-nri-core-binding"
+          echo ""
+          echo "Note: NRI plugins run inside DaemonSet container, not copied to host"
         volumeMounts:
         - name: nri-installation
           mountPath: /host/opt/nri
