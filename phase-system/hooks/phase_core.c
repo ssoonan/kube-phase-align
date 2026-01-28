@@ -1,17 +1,16 @@
 /*
- * Phase Client - Shared phase daemon communication logic
+ * Phase Core - Common logic for phase alignment
  *
- * Extracted from phase-wrapper.c for reuse in LD_PRELOAD hook.
+ * Extracted from phase_client.c for reuse across deployment modes.
  */
 
 #define _GNU_SOURCE
-#include "phase_client.h"
+#include "phase_core.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <stdint.h>
 #include <errno.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -23,7 +22,7 @@
 #define MAX_RETRIES 3
 #define RETRY_DELAY_MS 100
 
-// Protocol structures (must match phase daemon and Go implementation)
+// Protocol structures (must match phase daemon Go implementation)
 #pragma pack(push, 1)
 struct PhaseDaemonRequest {
     char task_name[32];  // Task name (null-terminated)
@@ -39,18 +38,22 @@ struct PhaseDaemonResponse {
 #pragma pack(pop)
 
 /**
- * Query phase daemon for T0 (target activation time) and phase offset
+ * Query phase daemon for T0 and phase offset
  */
-int query_phase_daemon(const char *task_name, struct timespec *t0, uint64_t *phase_offset_ns) {
-    if (!task_name || !t0) {
+int phase_core_query_daemon(const char *task_name,
+                            const char *socket_path,
+                            phase_alignment_result_t *result) {
+    if (!task_name || !result) {
         CRITICAL_LOG("Invalid parameters\n");
         return -1;
     }
 
-    // Get socket path from environment or use default
-    const char *socket_path = getenv("PHASE_DAEMON_SOCKET");
-    if (!socket_path || socket_path[0] == '\0') {
-        socket_path = PHASE_DAEMON_SOCKET_DEFAULT;
+    // Get socket path from parameter or environment or use default
+    if (!socket_path) {
+        socket_path = getenv("PHASE_DAEMON_SOCKET");
+        if (!socket_path || socket_path[0] == '\0') {
+            socket_path = PHASE_DAEMON_SOCKET_DEFAULT;
+        }
     }
 
     for (int attempt = 0; attempt < MAX_RETRIES; attempt++) {
@@ -114,17 +117,14 @@ int query_phase_daemon(const char *task_name, struct timespec *t0, uint64_t *pha
             return -1;
         }
 
-        // Success: populate timespec
-        t0->tv_sec = (time_t)response.tv_sec;
-        t0->tv_nsec = (long)response.tv_nsec;
-
-        // Extract phase offset if requested
-        if (phase_offset_ns) {
-            *phase_offset_ns = response.phase;
-        }
+        // Success: populate result
+        result->t0.tv_sec = (time_t)response.tv_sec;
+        result->t0.tv_nsec = (long)response.tv_nsec;
+        result->phase_offset_ns = response.phase;
+        result->status = 0;
 
         DEBUG_LOG("Received T0 from daemon: %ld.%09ld, Phase offset: %lu ns\n",
-                t0->tv_sec, t0->tv_nsec, response.phase);
+                result->t0.tv_sec, result->t0.tv_nsec, result->phase_offset_ns);
         return 0;
 
     retry:
@@ -138,4 +138,46 @@ int query_phase_daemon(const char *task_name, struct timespec *t0, uint64_t *pha
     // All retries exhausted
     CRITICAL_LOG("Failed to query phase daemon after %d attempts\n", MAX_RETRIES);
     return -1;
+}
+
+/**
+ * Add nanosecond offset to timespec
+ */
+void phase_core_add_offset(const struct timespec *base,
+                          uint64_t offset_ns,
+                          struct timespec *result) {
+    if (!base || !result) {
+        return;
+    }
+
+    // Convert base to nanoseconds
+    int64_t base_ns = (int64_t)base->tv_sec * 1000000000L + (int64_t)base->tv_nsec;
+
+    // Add offset
+    int64_t result_ns = base_ns + (int64_t)offset_ns;
+
+    // Convert back to timespec
+    result->tv_sec = result_ns / 1000000000L;
+    result->tv_nsec = result_ns % 1000000000L;
+
+    // Handle negative nanoseconds
+    if (result->tv_nsec < 0) {
+        result->tv_sec -= 1;
+        result->tv_nsec += 1000000000L;
+    }
+}
+
+/**
+ * Calculate timespec difference in nanoseconds
+ */
+int64_t phase_core_timespec_diff_ns(const struct timespec *t1,
+                                    const struct timespec *t0) {
+    if (!t1 || !t0) {
+        return 0;
+    }
+
+    int64_t t1_ns = (int64_t)t1->tv_sec * 1000000000L + (int64_t)t1->tv_nsec;
+    int64_t t0_ns = (int64_t)t0->tv_sec * 1000000000L + (int64_t)t0->tv_nsec;
+
+    return t1_ns - t0_ns;
 }

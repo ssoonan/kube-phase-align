@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 
@@ -12,14 +13,40 @@ import (
 const (
 	// Plugin name
 	PluginName = "phase-hook"
+
+	// Deployment modes
+	DeploymentModeEnvVar = "PHASE_HOOK_MODE"
+	ModeOCIHook          = "oci-hook"
+	ModeLDPreload        = "ld-preload"
+
+	// Default paths
+	DefaultOCIHookPath   = "/opt/nri/hooks/phase-alignment-hook"
+	DefaultLDPreloadPath = "/opt/nri/hooks/libphase_hook.so"
+	DefaultNamespace     = "rtacc"
 )
 
-// getPhaseHookLibPath returns the phase hook library path from environment or default
-func getPhaseHookLibPath() string {
-	if path := os.Getenv("PHASE_HOOK_LIB_PATH"); path != "" {
+// getDeploymentMode returns the deployment mode from environment or default (ld-preload)
+func getDeploymentMode() string {
+	if mode := os.Getenv(DeploymentModeEnvVar); mode != "" {
+		return mode
+	}
+	return ModeLDPreload // Default to LD_PRELOAD for backward compatibility
+}
+
+// getOCIHookPath returns the OCI hook binary path from environment or default
+func getOCIHookPath() string {
+	if path := os.Getenv("OCI_HOOK_PATH"); path != "" {
 		return path
 	}
-	return "/opt/nri/hooks/libphase_hook.so"
+	return DefaultOCIHookPath
+}
+
+// getLDPreloadPath returns the LD_PRELOAD library path from environment or default
+func getLDPreloadPath() string {
+	if path := os.Getenv("LD_PRELOAD_PATH"); path != "" {
+		return path
+	}
+	return DefaultLDPreloadPath
 }
 
 // getTargetNamespace returns the target namespace from environment or default
@@ -27,16 +54,41 @@ func getTargetNamespace() string {
 	if ns := os.Getenv("TARGET_NAMESPACE"); ns != "" {
 		return ns
 	}
-	return "rtacc"
+	return DefaultNamespace
 }
 
 // PhaseHookPlugin implements NRI plugin for injecting phase alignment hooks
-type PhaseHookPlugin struct{}
+type PhaseHookPlugin struct {
+	mode           string
+	ociHookPath    string
+	ldPreloadPath  string
+	targetNamespace string
+}
+
+// NewPhaseHookPlugin creates a new plugin instance with configuration from environment
+func NewPhaseHookPlugin() *PhaseHookPlugin {
+	mode := getDeploymentMode()
+	p := &PhaseHookPlugin{
+		mode:           mode,
+		ociHookPath:    getOCIHookPath(),
+		ldPreloadPath:  getLDPreloadPath(),
+		targetNamespace: getTargetNamespace(),
+	}
+
+	log.Printf("[PhaseHookPlugin] Initialized with mode: %s\n", mode)
+	log.Printf("[PhaseHookPlugin]   Target namespace: %s\n", p.targetNamespace)
+	if mode == ModeOCIHook {
+		log.Printf("[PhaseHookPlugin]   OCI hook path: %s\n", p.ociHookPath)
+	} else {
+		log.Printf("[PhaseHookPlugin]   LD_PRELOAD path: %s\n", p.ldPreloadPath)
+	}
+
+	return p
+}
 
 // Configure is called when the plugin is loaded
 func (p *PhaseHookPlugin) Configure(ctx context.Context, config, runtime, version string) (stub.EventMask, error) {
 	log.Printf("[PhaseHookPlugin] Configured: runtime=%s, version=%s\n", runtime, version)
-	// Return 0 to let the stub discover handlers automatically
 	return 0, nil
 }
 
@@ -65,84 +117,139 @@ func (p *PhaseHookPlugin) RemovePodSandbox(ctx context.Context, pod *api.PodSand
 }
 
 // CreateContainer is called when a container is created
-// This is where we inject LD_PRELOAD environment variable and mount hook library for phase alignment
+// This is where we inject phase alignment hooks based on deployment mode
 func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error) {
-	targetNamespace := getTargetNamespace()
-	if pod.GetNamespace() != targetNamespace {
+	// Check if this pod is in target namespace
+	if pod.GetNamespace() != p.targetNamespace {
 		return nil, nil, nil
 	}
 
+	// Check if this is a task pod
 	if pod.GetLabels()["type"] != "task" {
 		return nil, nil, nil
 	}
 
+	// Get task name from label
 	taskName := pod.GetLabels()["app"]
 	if taskName == "" {
+		log.Printf("[PhaseHookPlugin] WARNING: Pod has no 'app' label, skipping hook injection\n")
 		return nil, nil, nil
 	}
 
-	// Create adjustment with environment variables and mounts
-	adjust := &api.ContainerAdjustment{}
-	hookLibPath := getPhaseHookLibPath()
+	log.Printf("[PhaseHookPlugin] Injecting phase alignment hook for task: %s (mode: %s)\n",
+		taskName, p.mode)
 
-	// 1. Inject LD_PRELOAD and TASK_NAME environment variables
-	adjust.AddEnv("LD_PRELOAD", hookLibPath)
-	adjust.AddEnv("TASK_NAME", taskName)
+	var adjust *api.ContainerAdjustment
 
-	// 2. Auto-mount hook library (read-only bind mount)
-	adjust.AddMount(&api.Mount{
-		Source:      hookLibPath,                // Host path
-		Destination: hookLibPath,                // Container path (same)
-		Type:        "bind",                     // Bind mount
-		Options:     []string{"ro", "bind"},     // Read-only
-	})
-
-	log.Printf("[PhaseHookPlugin] Injected LD_PRELOAD hook for task %s\n", taskName)
-	log.Printf("[PhaseHookPlugin]   LD_PRELOAD=%s\n", hookLibPath)
-	log.Printf("[PhaseHookPlugin]   TASK_NAME=%s\n", taskName)
-	log.Printf("[PhaseHookPlugin]   Auto-mounted: %s (ro)\n", hookLibPath)
+	switch p.mode {
+	case ModeOCIHook:
+		adjust = p.injectOCIHook(taskName)
+	case ModeLDPreload:
+		adjust = p.injectLDPreload(taskName)
+	default:
+		log.Printf("[PhaseHookPlugin] WARNING: Unknown mode %s, using ld-preload\n", p.mode)
+		adjust = p.injectLDPreload(taskName)
+	}
 
 	return adjust, nil, nil
 }
 
+// injectOCIHook injects OCI startContainer hook
+func (p *PhaseHookPlugin) injectOCIHook(taskName string) *api.ContainerAdjustment {
+	log.Printf("[PhaseHookPlugin] Injecting OCI startContainer hook\n")
+	log.Printf("[PhaseHookPlugin]   Hook binary: %s\n", p.ociHookPath)
+	log.Printf("[PhaseHookPlugin]   TASK_NAME=%s\n", taskName)
+
+	adjust := &api.ContainerAdjustment{}
+
+	// Add TASK_NAME environment variable
+	adjust.AddEnv("TASK_NAME", taskName)
+
+	// Mount hook binary into container (read-only bind mount)
+	adjust.AddMount(&api.Mount{
+		Source:      p.ociHookPath,
+		Destination: p.ociHookPath,
+		Type:        "bind",
+		Options:     []string{"ro", "bind"},
+	})
+
+	log.Printf("[PhaseHookPlugin]   Auto-mounted: %s (ro)\n", p.ociHookPath)
+
+	// Add OCI startContainer hook
+	adjust.Hooks = &api.Hooks{
+		StartContainer: []*api.Hook{
+			{
+				Path: p.ociHookPath,
+				Args: []string{"phase-alignment-hook"}, // argv[0]
+				Env: []string{
+					fmt.Sprintf("TASK_NAME=%s", taskName),
+				},
+				Timeout: &api.OptionalInt{Value: 30}, // 30 seconds timeout
+			},
+		},
+	}
+
+	return adjust
+}
+
+// injectLDPreload injects LD_PRELOAD environment variable
+func (p *PhaseHookPlugin) injectLDPreload(taskName string) *api.ContainerAdjustment {
+	log.Printf("[PhaseHookPlugin] Injecting LD_PRELOAD environment\n")
+	log.Printf("[PhaseHookPlugin]   LD_PRELOAD=%s\n", p.ldPreloadPath)
+	log.Printf("[PhaseHookPlugin]   TASK_NAME=%s\n", taskName)
+
+	adjust := &api.ContainerAdjustment{}
+
+	// Add environment variables
+	adjust.AddEnv("LD_PRELOAD", p.ldPreloadPath)
+	adjust.AddEnv("TASK_NAME", taskName)
+
+	// Auto-mount hook library (read-only bind mount)
+	adjust.AddMount(&api.Mount{
+		Source:      p.ldPreloadPath,
+		Destination: p.ldPreloadPath,
+		Type:        "bind",
+		Options:     []string{"ro", "bind"},
+	})
+
+	log.Printf("[PhaseHookPlugin]   Auto-mounted: %s (ro)\n", p.ldPreloadPath)
+
+	return adjust
+}
+
 // PostCreateContainer is called after a container is created
 func (p *PhaseHookPlugin) PostCreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
-	log.Printf("[PhaseHookPlugin] Post-creating container: %s\n", container.Id)
-
-	targetNamespace := getTargetNamespace()
-	hookLibPath := getPhaseHookLibPath()
-
-	// CRITICAL: Verify if our adjustment was actually applied
-	if pod.Namespace == targetNamespace && pod.Labels["type"] == "task" {
+	// Verify injection for target pods
+	if pod.Namespace == p.targetNamespace && pod.Labels["type"] == "task" {
 		log.Printf("[PhaseHookPlugin] ===== POST-CREATE VERIFICATION =====\n")
 		log.Printf("[PhaseHookPlugin] Container ID: %s\n", container.Id)
-		log.Printf("[PhaseHookPlugin] Task Name (label): %s\n", pod.Labels["app"])
-		log.Printf("[PhaseHookPlugin] Environment Variables:\n")
+		log.Printf("[PhaseHookPlugin] Task Name: %s\n", pod.Labels["app"])
+		log.Printf("[PhaseHookPlugin] Mode: %s\n", p.mode)
 
-		// Check if LD_PRELOAD and TASK_NAME are in environment
-		hasLdPreload := false
-		hasTaskName := false
-		for _, env := range container.Env {
-			if env == "LD_PRELOAD="+hookLibPath {
-				log.Printf("[PhaseHookPlugin]   ✓ %s\n", env)
-				hasLdPreload = true
-			} else if env == "TASK_NAME="+pod.Labels["app"] {
-				log.Printf("[PhaseHookPlugin]   ✓ %s\n", env)
-				hasTaskName = true
+		if p.mode == ModeLDPreload {
+			// Verify LD_PRELOAD injection
+			hasLdPreload := false
+			hasTaskName := false
+			for _, env := range container.Env {
+				if env == "LD_PRELOAD="+p.ldPreloadPath {
+					log.Printf("[PhaseHookPlugin]   ✓ %s\n", env)
+					hasLdPreload = true
+				} else if env == "TASK_NAME="+pod.Labels["app"] {
+					log.Printf("[PhaseHookPlugin]   ✓ %s\n", env)
+					hasTaskName = true
+				}
 			}
+
+			if hasLdPreload && hasTaskName {
+				log.Printf("[PhaseHookPlugin] ✓ LD_PRELOAD hook injection CONFIRMED\n")
+			} else {
+				log.Printf("[PhaseHookPlugin] ✗ WARNING: Hook NOT properly injected!\n")
+			}
+		} else if p.mode == ModeOCIHook {
+			// OCI hook verification is done by runtime
+			log.Printf("[PhaseHookPlugin] ✓ OCI startContainer hook registered\n")
 		}
 
-		if hasLdPreload && hasTaskName {
-			log.Printf("[PhaseHookPlugin] ✓ LD_PRELOAD hook injection CONFIRMED\n")
-		} else {
-			log.Printf("[PhaseHookPlugin] ✗ WARNING: Hook NOT properly injected!\n")
-			if !hasLdPreload {
-				log.Printf("[PhaseHookPlugin]   Missing: LD_PRELOAD=%s\n", hookLibPath)
-			}
-			if !hasTaskName {
-				log.Printf("[PhaseHookPlugin]   Missing: TASK_NAME=%s\n", pod.Labels["app"])
-			}
-		}
 		log.Printf("[PhaseHookPlugin] ===================================\n")
 	}
 
@@ -151,77 +258,44 @@ func (p *PhaseHookPlugin) PostCreateContainer(ctx context.Context, pod *api.PodS
 
 // StartContainer is called when a container is started
 func (p *PhaseHookPlugin) StartContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
-	log.Printf("[PhaseHookPlugin] Starting container: %s\n", container.Id)
-
-	targetNamespace := getTargetNamespace()
-	hookLibPath := getPhaseHookLibPath()
-
-	// Final verification at start time
-	if pod.Namespace == targetNamespace && pod.Labels["type"] == "task" {
-		log.Printf("[PhaseHookPlugin] ===== START-TIME VERIFICATION =====\n")
-		log.Printf("[PhaseHookPlugin] Task: %s\n", pod.Labels["app"])
-
-		// Check environment variables
-		hasLdPreload := false
-		for _, env := range container.Env {
-			if env == "LD_PRELOAD="+hookLibPath {
-				hasLdPreload = true
-				break
-			}
-		}
-
-		if hasLdPreload {
-			log.Printf("[PhaseHookPlugin] ✓ Container will execute with LD_PRELOAD hook\n")
-		} else {
-			log.Printf("[PhaseHookPlugin] ✗ CRITICAL: Container will execute WITHOUT hook!\n")
-			log.Printf("[PhaseHookPlugin] This means NRI adjustment was NOT applied by runtime\n")
-		}
-		log.Printf("[PhaseHookPlugin] ==================================\n")
-	}
-
 	return nil
 }
 
 // PostStartContainer is called after a container is started
 func (p *PhaseHookPlugin) PostStartContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
-	log.Printf("[PhaseHookPlugin] Post-starting container: %s\n", container.Id)
 	return nil
 }
 
 // UpdateContainer is called when a container is updated
 func (p *PhaseHookPlugin) UpdateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container, resources *api.LinuxResources) ([]*api.ContainerUpdate, error) {
-	log.Printf("[PhaseHookPlugin] Updating container: %s\n", container.Id)
 	return nil, nil
 }
 
 // PostUpdateContainer is called after a container is updated
 func (p *PhaseHookPlugin) PostUpdateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
-	log.Printf("[PhaseHookPlugin] Post-updating container: %s\n", container.Id)
 	return nil
 }
 
 // StopContainer is called when a container is stopped
 func (p *PhaseHookPlugin) StopContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
-	log.Printf("[PhaseHookPlugin] Stopping container: %s\n", container.Id)
 	return nil
 }
 
 // RemoveContainer is called when a container is removed
 func (p *PhaseHookPlugin) RemoveContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) error {
-	log.Printf("[PhaseHookPlugin] Removing container: %s\n", container.Id)
 	return nil
 }
 
 func main() {
-	// Create plugin instance
-	plugin := &PhaseHookPlugin{}
-	// socketPath := "/run/k3s/containerd/containerd.sock" // 사용자가 원하는 경로
+	// Create plugin instance with environment-based configuration
+	plugin := NewPhaseHookPlugin()
 
 	// Create NRI stub
 	nriStub, err := stub.New(plugin)
 	if err != nil {
 		log.Fatalf("[PhaseHookPlugin] Failed to create NRI plugin stub: %v", err)
 	}
+
 	log.Printf("[PhaseHookPlugin] Starting NRI plugin: %s\n", PluginName)
 
 	// Run plugin (blocks until shutdown)

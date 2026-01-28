@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nri-phase-hook-config
+  namespace: rtacc
+data:
+  # ==============================================================================
+  # Phase Hook Deployment Mode
+  # ==============================================================================
+  #
+  # This ConfigMap controls how the NRI Phase Hook plugin injects phase
+  # alignment into task containers.
+  #
+  # Available modes:
+  #   - "oci-hook":    Uses OCI startContainer hook (runs BEFORE container starts)
+  #   - "ld-preload":  Uses LD_PRELOAD mechanism (runs AFTER container starts)
+  #
+  # Change this value to switch between modes, then restart the DaemonSet:
+  #   kubectl rollout restart daemonset -n rtacc nri-phase-hook
+  #
+  PHASE_HOOK_MODE: "ld-preload"
+
+  # ==============================================================================
+  # Target Namespace
+  # ==============================================================================
+  # Only pods in this namespace will have phase alignment injected
+  TARGET_NAMESPACE: "rtacc"
+
+  # ==============================================================================
+  # Custom Paths (Optional)
+  # ==============================================================================
+  # Override default paths if using custom installation locations
+  # Defaults:
+  #   OCI_HOOK_PATH:    /opt/nri/hooks/phase-alignment-hook
+  #   LD_PRELOAD_PATH:  /opt/nri/hooks/libphase_hook.so
+  #
+  # Uncomment to override:
+  # OCI_HOOK_PATH: "/opt/nri/hooks/phase-alignment-hook"
+  # LD_PRELOAD_PATH: "/opt/nri/hooks/libphase_hook.so"

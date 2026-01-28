@@ -8,6 +8,10 @@
 #   2. in-phase: NRI plugin ON, phase daemon ON with zero offsets
 #   3. phase:    NRI plugin ON, phase daemon ON with calculated offsets (default)
 #
+# Hook Modes (for in-phase/phase only):
+#   - oci-hook:   Uses OCI startContainer hook (runs BEFORE container starts)
+#   - ld-preload: Uses LD_PRELOAD mechanism (runs AFTER container starts) (default)
+#
 # Architecture Support:
 #   - x86: Local x86 machine (default)
 #   - agx-orin: NVIDIA AGX Orin via SSH
@@ -20,12 +24,14 @@
 #        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --mode vanilla
 #        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --mode in-phase
 #        sudo ./experiments/run_k8s_experiments.sh --scenario 1,2 --nums 10 --arch x86 --mode phase
+#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --mode phase --hook-mode oci-hook
 #
 # Arguments:
 #   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
 #   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
 #   --arch ARCH             Target architecture: x86 or agx-orin (default: x86)
 #   --mode MODE             Experiment mode: vanilla, in-phase, or phase (default: phase)
+#   --hook-mode HOOK_MODE   Hook mode: oci-hook or ld-preload (default: ld-preload, only for in-phase/phase)
 
 set -e
 
@@ -48,9 +54,10 @@ EXPERIMENTS_DIR=""
 # Default values
 SCENARIOS=""
 NUM_RUNS=10
-EXEC_TIME=30
+EXEC_TIME=120
 ARCH="x86"  # x86 or agx-orin
 MODE="phase"  # vanilla, in-phase, or phase (default)
+HOOK_MODE="ld-preload"  # oci-hook or ld-preload (default)
 
 # AGX Orin SSH Configuration
 ORIN_SSH_HOST="rtos-orin1@147.46.89.166"
@@ -77,18 +84,23 @@ declare -A CORE_ASSIGNMENTS=(
 
 print_usage() {
     cat << EOF
-Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--arch <arch>] [--mode <mode>]
+Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--arch <arch>] [--mode <mode>] [--hook-mode <hook_mode>]
 
 Arguments:
   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
   --arch ARCH             Target architecture: x86 or agx-orin (default: x86)
   --mode MODE             Experiment mode: vanilla, in-phase, or phase (default: phase)
+  --hook-mode HOOK_MODE   Hook mode: oci-hook or ld-preload (default: ld-preload, only for in-phase/phase)
 
 Modes:
   vanilla:   NRI plugin disabled, phase daemon disabled
   in-phase:  NRI plugin enabled, phase daemon enabled with zero offsets (tests NRI hook)
   phase:     NRI plugin enabled, phase daemon enabled with calculated offsets (full system)
+
+Hook Modes (only applicable when mode is in-phase or phase):
+  oci-hook:   Uses OCI startContainer hook (runs BEFORE container starts)
+  ld-preload: Uses LD_PRELOAD mechanism (runs AFTER container starts) (default)
 
 Architecture Support:
   - x86:       Local x86 machine (uses local kubectx 'default')
@@ -99,11 +111,12 @@ Environment Setup:
   - agx-orin:  Runs realtime setup via SSH on remote AGX Orin
 
 Examples:
-  sudo $0 --scenario 1 --nums 10                           # Default: NRI enabled, calculated offsets
+  sudo $0 --scenario 1 --nums 10                           # Default: NRI enabled, calculated offsets, ld-preload
   sudo $0 --scenario 2 --nums 5 --mode vanilla             # NRI disabled
   sudo $0 --scenario 1,2 --nums 20 --arch agx-orin         # AGX Orin, default mode
-  sudo $0 --scenario 1 --nums 10 --mode in-phase           # Test NRI hook with zero offsets
+  sudo $0 --scenario 1 --nums 10 --mode in-phase           # Test NRI hook with zero offsets, ld-preload
   sudo $0 --scenario 1 --nums 10 --mode phase              # Full phase system (same as default)
+  sudo $0 --scenario 1 --nums 10 --mode phase --hook-mode oci-hook   # Full phase system with OCI hook
 
 Scenarios:
   1: Quick Deployment - Deploy all tasks once per run
@@ -144,8 +157,8 @@ while [[ $# -gt 0 ]]; do
             ;;
         --arch)
             ARCH="$2"
-            if [[ "$ARCH" != "x86" && "$ARCH" != "agx-orin" ]]; then
-                log_error "Invalid architecture: $ARCH (must be x86 or agx-orin)"
+            if [[ "$ARCH" != "x86" && "$ARCH" != "agx-orin" && "$ARCH" != "aadp" ]]; then
+                log_error "Invalid architecture: $ARCH (must be x86 or agx-orin or aadp)"
                 exit 1
             fi
             shift 2
@@ -154,6 +167,14 @@ while [[ $# -gt 0 ]]; do
             MODE="$2"
             if [[ "$MODE" != "vanilla" && "$MODE" != "in-phase" && "$MODE" != "phase" ]]; then
                 log_error "Invalid mode: $MODE (must be vanilla, in-phase, or phase)"
+                exit 1
+            fi
+            shift 2
+            ;;
+        --hook-mode)
+            HOOK_MODE="$2"
+            if [[ "$HOOK_MODE" != "oci-hook" && "$HOOK_MODE" != "ld-preload" ]]; then
+                log_error "Invalid hook mode: $HOOK_MODE (must be oci-hook or ld-preload)"
                 exit 1
             fi
             shift 2
@@ -185,33 +206,14 @@ done
 setup_environment() {
     log_info "Setting up environment for architecture: $ARCH"
 
-    case "$ARCH" in
-        x86)
-            log_info "Setting up x86 environment (local machine)..."
+    # Setup realtime environment
+    log_info "Running realtime setup for $ARCH..."
+    if ! sudo "$BASE_DIR/scripts/setup/rtacc-realtime-setup.sh" --arch "$ARCH"; then
+        log_error "Failed to run realtime setup for $ARCH"
+        return 1
+    fi
 
-            # 1. Setup realtime environment
-            log_info "Running realtime setup for x86..."
-            if ! sudo "$BASE_DIR/scripts/setup/rtacc-realtime-setup.sh" --arch x86; then
-                log_error "Failed to run realtime setup for x86"
-                return 1
-            fi
-            log_success "x86 environment setup complete"
-            ;;
-
-        agx-orin)
-            log_info "Setting up agx-orin environment (local machine)..."
-
-            log_info "Running realtime setup for agx-orin..."
-            if ! sudo "$BASE_DIR/scripts/setup/rtacc-realtime-setup.sh" --arch agx-orin; then
-                log_error "Failed to run realtime setup for agx-orin"
-                return 1
-            fi
-
-
-            log_success "AGX Orin environment setup complete"
-            ;;
-    esac
-
+    log_success "$ARCH environment setup complete"
     return 0
 }
 
@@ -320,6 +322,25 @@ setup_infrastructure() {
         log_info "Step 3: Using calculated phase offsets from ConfigMap"
     else
         log_info "Step 3: Skipping phase offset configuration (vanilla mode - no phase daemon)"
+    fi
+
+    # 3.5. Update hook mode if not vanilla
+    if [ "$MODE" != "vanilla" ]; then
+        log_info "Step 3.5: Setting hook mode to $HOOK_MODE..."
+        local temp_hook_configmap=$(mktemp)
+        kubectl get configmap nri-phase-hook-config -n $NAMESPACE -o yaml 2>/dev/null | \
+            sed "s/^  PHASE_HOOK_MODE: .*/  PHASE_HOOK_MODE: \"$HOOK_MODE\"/" > "$temp_hook_configmap"
+        kubectl apply -f "$temp_hook_configmap" 2>/dev/null || true
+        rm "$temp_hook_configmap"
+        log_success "Hook mode set to $HOOK_MODE"
+
+        # Restart NRI plugin DaemonSet to apply the new hook mode
+        log_info "Restarting NRI plugin DaemonSet..."
+        kubectl rollout restart daemonset -n $NAMESPACE nri-phase-hook 2>/dev/null || true
+        sleep 5
+        log_success "NRI plugin DaemonSet restarted"
+    else
+        log_info "Step 3.5: Skipping hook mode configuration (vanilla mode - NRI disabled)"
     fi
 
     # 4. Update ConfigMap with correct ARCH value
@@ -683,8 +704,12 @@ main() {
     local timestamp=$(date +"%Y%m%d_%H%M%S")
     local experiment_name="experiment_${timestamp}"
 
-    # Add suffix based on mode and architecture
-    experiment_name="${experiment_name}_${MODE}_${ARCH}"
+    # Add suffix based on mode, hook mode (if applicable), and architecture
+    if [ "$MODE" != "vanilla" ]; then
+        experiment_name="${experiment_name}_${MODE}_${HOOK_MODE}_${ARCH}"
+    else
+        experiment_name="${experiment_name}_${MODE}_${ARCH}"
+    fi
 
     EXPERIMENTS_DIR="$EXPERIMENTS_BASE_DIR/$experiment_name"
 
@@ -692,6 +717,7 @@ main() {
     log_info "K8s Experiment Runner"
     log_info "========================================"
     log_info "Mode: $MODE"
+    log_info "Hook Mode: $HOOK_MODE"
     log_info "Architecture: $ARCH"
     log_info "Scenarios: $SCENARIOS"
     log_info "Runs per scenario: $NUM_RUNS"
@@ -702,16 +728,19 @@ main() {
         vanilla)
             log_info "  - NRI Plugin: Disabled"
             log_info "  - Phase Daemon: Disabled"
+            log_info "  - Hook Mode: N/A (vanilla mode)"
             ;;
         in-phase)
             log_info "  - NRI Plugin: Enabled"
             log_info "  - Phase Daemon: Enabled"
             log_info "  - Phase Offsets: 0 (in-phase test)"
+            log_info "  - Hook Mode: $HOOK_MODE"
             ;;
         phase)
             log_info "  - NRI Plugin: Enabled"
             log_info "  - Phase Daemon: Enabled"
             log_info "  - Phase Offsets: Calculated (full phase system)"
+            log_info "  - Hook Mode: $HOOK_MODE"
             ;;
     esac
     log_info "Results directory: $EXPERIMENTS_DIR"
