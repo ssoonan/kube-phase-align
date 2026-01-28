@@ -71,7 +71,7 @@ echo ""
 echo "Step 2: Creating PersistentVolume for config..."
 echo "Note: PersistentVolume hostPath configured with PROJECT_ROOT=$PROJECT_ROOT"
 export PROJECT_ROOT
-envsubst < "$SCRIPT_DIR/01-config-pv.yaml" | kubectl apply -f -
+perl -pe 's/\$PROJECT_ROOT/$ENV{PROJECT_ROOT}/g' "$SCRIPT_DIR/01-config-pv.yaml" | kubectl apply -f -
 sleep 1
 
 # Step 3: Create PVC
@@ -102,7 +102,7 @@ echo ""
 echo "Step 5: Creating PersistentVolume for logs..."
 echo "Note: PersistentVolume hostPath configured with PROJECT_ROOT=$PROJECT_ROOT"
 export PROJECT_ROOT
-envsubst < "$SCRIPT_DIR/05-logs-pv.yaml" | kubectl apply -f -
+perl -pe 's/\$PROJECT_ROOT/$ENV{PROJECT_ROOT}/g' "$SCRIPT_DIR/05-logs-pv.yaml" | kubectl apply -f -
 sleep 1
 
 # Step 6: Create PVC for logs
