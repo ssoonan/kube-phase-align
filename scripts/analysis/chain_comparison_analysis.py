@@ -171,7 +171,10 @@ class ChainComparisonAnalyzer:
 
     def calculate_y_axis_range(self, chain_id):
         """
-        Calculate y-axis range with chain-specific tuning
+        Calculate y-axis range with FIXED tick count
+        - Chain 1, 2: 8 ticks (7 intervals)
+        - Chain 3, 4, 5: 6 ticks (5 intervals)
+        - y_min is at least 1 tick below the minimum data value
 
         Args:
             chain_id: Chain ID
@@ -179,17 +182,16 @@ class ChainComparisonAnalyzer:
         Returns:
             (y_min, y_max, tick_spacing)
         """
-        # Chain별 설정
-        # chain_id -> (tick_spacing, num_ticks)
+        # Chain-specific configuration: (tick_spacing, num_ticks)
         chain_config = {
-            1: (5.0, 6),  # 5ms spacing, 6 ticks
-            2: (5.0, 8),  # 5ms spacing, 8 ticks
-            3: (3.0, 5),  # 3ms spacing, 5 ticks
-            4: (3.0, 5),  # 3ms spacing, 5 ticks
-            5: (3.0, 5),  # 3ms spacing, 5 ticks
+            1: (5.0, 9),  # 5ms spacing, 8 ticks
+            2: (5.0, 9),  # 5ms spacing, 8 ticks
+            3: (3.0, 6),  # 3ms spacing, 6 ticks
+            4: (3.0, 6),  # 3ms spacing, 6 ticks
+            5: (3.0, 7),  # 5ms spacing, 6 ticks
         }
 
-        tick_spacing, target_num_ticks = chain_config.get(chain_id, (5.0, 6))
+        tick_spacing, num_ticks = chain_config.get(chain_id, (5.0, 8))
 
         # 모든 시나리오의 max 값 수집
         all_values = []
@@ -204,31 +206,13 @@ class ChainComparisonAnalyzer:
         global_min = np.min(all_values)
         global_max = np.max(all_values)
 
-        # Tick spacing에 맞춰 범위 반올림
-        y_min = np.floor(global_min / tick_spacing) * tick_spacing
-        y_max = np.ceil(global_max / tick_spacing) * tick_spacing
+        # Start y_min from tick boundary BELOW global_min
+        # Always ensure y_min is at least 1 full tick below the minimum data value
+        y_min = np.floor((global_min - tick_spacing) / tick_spacing) * tick_spacing
 
-        # 목표 칸 수에 맞춰 범위 조정
-        current_range = y_max - y_min
-        target_range = tick_spacing * target_num_ticks
-
-        if current_range < target_range:
-            # 범위가 부족하면 위쪽으로 확장
-            diff = target_range - current_range
-            y_max += diff
-        elif current_range > target_range:
-            # 범위가 넘치면 위쪽을 줄임
-            diff = current_range - target_range
-            y_max -= diff
-
-        # Chain별 미세 조정
-        if chain_id == 3:
-            # Chain 3: 아래로 2칸 추가, 위에서 1칸 삭제 (57~69 → 51~66)
-            y_min -= tick_spacing       # 1칸 아래로
-            y_max -= tick_spacing       # 1칸 위에서 삭제
-        elif chain_id in [4, 5]:
-            # Chain 4, 5: 제일 위 칸 삭제 (y_max를 한 칸 내림)
-            y_max -= tick_spacing
+        # Calculate y_max based on FIXED tick count
+        # num_ticks includes both endpoints, so (num_ticks - 1) intervals
+        y_max = y_min + (num_ticks - 1) * tick_spacing
 
         return y_min, y_max, tick_spacing
 

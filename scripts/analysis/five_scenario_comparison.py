@@ -1,16 +1,41 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-5개 시나리오 비교 분석 스크립트 (Box Plot 기반)
+=============================================================================
+Five Scenario Comparison Analysis Script
+=============================================================================
+
+목적:
+    5개 실험 시나리오의 Data Age (E2E Latency) 성능을 비교 분석
+    - Vanilla K3s (Baseline)
+    - Phase 0 + StartContainer Hook
+    - Phase 0 + Proposed
+    - Optimized Phase + StartContainer Hook
+    - Optimized Phase + Proposed
+
+주요 기능:
+    1. 각 Chain별 Box Plot 생성 (3개 구역으로 구분)
+       - Baseline | Phase 0 | Optimized Phase
+    2. 통계량 계산 및 시각화 (평균, 표준편차, 최댓값)
+    3. CSV 및 텍스트 형식의 통계 테이블 생성
+
+그래프 특징:
+    - Color: Vanilla(파란색), StartContainer(초록색), Proposed(빨간색)
+    - 3개 구역을 세로선으로 구분
+    - Zone labels (Baseline, Phase 0, Optimized Phase)를 하단에 표시
+    - Color legend를 그래프 상단 외부에 배치
+
+입력:
+    - 5개의 실험 디렉토리 (각각 scenario1_run_N/ 포함)
+    - 각 run 디렉토리에 e2e_chain_{1-5}.csv 파일 필요
+
+출력:
+    - data/five_scenario_comparison/chain_N_five_scenario.png (N=1-5)
+    - data/five_scenario_comparison/statistics_table.csv
+    - data/five_scenario_comparison/statistics_table.txt
 
 사용법:
     python five_scenario_comparison.py <vanilla_dir> <phase0_start_dir> <phase0_proposed_dir> <opt_start_dir> <opt_proposed_dir>
-
-    vanilla_dir: Vanilla-K3s 실험 폴더
-    phase0_start_dir: Phase 0 with StartContainer Hook 실험 폴더
-    phase0_proposed_dir: Phase 0 with Proposed 실험 폴더
-    opt_start_dir: Optimized Phase with StartContainer Hook 실험 폴더
-    opt_proposed_dir: Optimized Phase with Proposed 실험 폴더
 
 예시:
     python five_scenario_comparison.py \
@@ -20,10 +45,7 @@
         experiments/opt_start \
         experiments/opt_proposed
 
-출력:
-    - data/five_scenario_comparison/chain_N_five_scenario.png (N=1-5)
-    - data/five_scenario_comparison/statistics_table.csv
-    - data/five_scenario_comparison/statistics_table.txt (human-readable)
+=============================================================================
 """
 
 import os
@@ -65,19 +87,19 @@ class FiveScenarioAnalyzer:
 
         # Short names for x-axis labels
         self.short_names = [
-            'Vanilla',
-            'P0-Start',
-            'P0-Prop',
-            'Opt-Start',
-            'Opt-Prop'
+            'Vanilla-K3s',
+            'StartContainer',
+            'Proposed',
+            'StartContainer',
+            'Proposed'
         ]
 
         # Color mapping (3 colors for 3 methods)
         self.colors = [
             '#1f77b4',  # Blue (Vanilla)
             '#2ca02c',  # Green (StartContainer)
-            '#d62728',  # Red (Proposed)
-            '#2ca02c',  # Green (StartContainer)
+            '#2ca02c',  # Green (Proposed)
+            '#d62728',  # Red (StartContainer)
             '#d62728'   # Red (Proposed)
         ]
 
@@ -247,7 +269,7 @@ class FiveScenarioAnalyzer:
             ax.axvline(x=boundary, color='black', linewidth=2, linestyle='-', alpha=0.7)
 
         # Zone labels at the BOTTOM (below x-axis)
-        zone_labels = ['Baseline', 'Phase 0', 'Optimized Phase']
+        zone_labels = ['Baseline', 'Phase 0', 'Heuristic-based Phase']
         zone_centers = [1, 2.5, 4.5]  # Center of each zone
         y_label_pos = y_min - (y_max - y_min) * 0.12
 
@@ -270,14 +292,14 @@ class FiveScenarioAnalyzer:
         # Add color legend BELOW the title (above the plot area)
         from matplotlib.patches import Patch
         legend_elements = [
-            Patch(facecolor='#1f77b4', alpha=0.6, label='Vanilla K8s'),
+            Patch(facecolor='#1f77b4', alpha=0.6, label='Vanilla K3s'),
             Patch(facecolor='#2ca02c', alpha=0.6, label='StartContainer Hook'),
             Patch(facecolor='#d62728', alpha=0.6, label='Proposed')
         ]
         # Position legend below the title
-        ax.legend(handles=legend_elements, loc='upper left',
-                 bbox_to_anchor=(0, 1.02), ncol=3, fontsize=10,
-                 framealpha=0.9, borderaxespad=0)
+        # ax.legend(handles=legend_elements, loc='upper left',
+        #          bbox_to_anchor=(0, 1.05), ncol=3, fontsize=10,
+        #          framealpha=0.9, borderaxespad=0)
 
         plt.tight_layout()
 
@@ -289,8 +311,10 @@ class FiveScenarioAnalyzer:
 
     def calculate_y_axis_range(self, chain_id):
         """
-        Calculate y-axis range with chain-specific tuning
-        Ensures y_min is at least 1 tick below the minimum data value
+        Calculate y-axis range with FIXED tick count
+        - Chain 1, 2: 8 ticks (7 intervals)
+        - Chain 3, 4, 5: 6 ticks (5 intervals)
+        - y_min is at least 1 tick below the minimum data value
 
         Args:
             chain_id: Chain ID
@@ -298,16 +322,16 @@ class FiveScenarioAnalyzer:
         Returns:
             (y_min, y_max, tick_spacing)
         """
-        # Chain-specific configuration
+        # Chain-specific configuration: (tick_spacing, num_ticks)
         chain_config = {
-            1: (5.0, 6),  # 5ms spacing, 6 ticks
-            2: (5.0, 8),  # 5ms spacing, 8 ticks
-            3: (3.0, 5),  # 3ms spacing, 5 ticks
-            4: (3.0, 5),  # 3ms spacing, 5 ticks
-            5: (3.0, 5),  # 3ms spacing, 5 ticks
+            1: (5.0, 9),  # 5ms spacing, 8 ticks
+            2: (5.0, 9),  # 5ms spacing, 8 ticks
+            3: (3.0, 6),  # 3ms spacing, 6 ticks
+            4: (3.0, 6),  # 3ms spacing, 6 ticks
+            5: (3.0, 6),  # 3ms spacing, 6 ticks
         }
 
-        tick_spacing, target_num_ticks = chain_config.get(chain_id, (5.0, 6))
+        tick_spacing, num_ticks = chain_config.get(chain_id, (5.0, 8))
 
         # Collect all values from all scenarios
         all_values = []
@@ -322,32 +346,16 @@ class FiveScenarioAnalyzer:
         global_min = np.min(all_values)
         global_max = np.max(all_values)
 
-        # Round to tick spacing (floor for min, ceil for max)
+        # Start y_min from tick boundary BELOW global_min
         y_min = np.floor(global_min / tick_spacing) * tick_spacing
-        y_max = np.ceil(global_max / tick_spacing) * tick_spacing
 
         # Ensure y_min is at least 1 tick BELOW the minimum data value
-        # If global_min is exactly on a tick boundary, subtract one more tick
         if global_min - y_min < tick_spacing * 0.1:  # Almost on boundary
             y_min -= tick_spacing
 
-        # Adjust to target number of ticks
-        current_range = y_max - y_min
-        target_range = tick_spacing * target_num_ticks
-
-        if current_range < target_range:
-            diff = target_range - current_range
-            y_max += diff
-        elif current_range > target_range:
-            diff = current_range - target_range
-            y_max -= diff
-
-        # Chain-specific fine-tuning (if still needed)
-        if chain_id == 3:
-            y_min -= tick_spacing
-            y_max -= tick_spacing
-        elif chain_id in [4, 5]:
-            y_max -= tick_spacing
+        # Calculate y_max based on FIXED tick count
+        # num_ticks includes both endpoints, so (num_ticks - 1) intervals
+        y_max = y_min + (num_ticks - 1) * tick_spacing
 
         return y_min, y_max, tick_spacing
 
