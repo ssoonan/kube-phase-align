@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <cstring>
 #include <cerrno>
+#include <cmath>
 #include <sched.h>
 #include <unistd.h>
 
@@ -33,20 +34,68 @@ bool FIFOScheduler::initialize(const SchedulingConfig& config) {
 
 uint64_t FIFOScheduler::waitNextCycle() {
     if (!initialized_) {
-        // First cycle: Set current time as T0 (no sleep)
-        clock_gettime(CLOCK_MONOTONIC, &first_job_arrival_time_);
+        // First cycle:
+        // - offset < 0: immediate start
+        // - offset >= 0: align to absolute grid n*period + offset
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
 
-        DEBUG_LOG_COUT << "[FIFOScheduler] T0 (immediate start): "
-                  << first_job_arrival_time_.tv_sec << "."
-                  << std::setfill('0') << std::setw(3)
-                  << first_job_arrival_time_.tv_nsec / 1000000 << " sec" << std::endl;
+        if (config_.offset_for_phase_ms < 0.0) {
+            first_job_arrival_time_ = now;
+
+            DEBUG_LOG_COUT << "[FIFOScheduler] T0 (immediate start, offset<0): "
+                      << first_job_arrival_time_.tv_sec << "."
+                      << std::setfill('0') << std::setw(3)
+                      << first_job_arrival_time_.tv_nsec / 1000000 << " sec" << std::endl;
+        } else {
+            const uint64_t now_ns = static_cast<uint64_t>(now.tv_sec) * 1000000000ULL +
+                                    static_cast<uint64_t>(now.tv_nsec);
+            const int64_t raw_offset_ns = static_cast<int64_t>(
+                std::llround(config_.offset_for_phase_ms * 1000000.0)
+            );
+            int64_t normalized_offset_ns = raw_offset_ns % static_cast<int64_t>(period_ns_);
+            if (normalized_offset_ns < 0) {
+                normalized_offset_ns += static_cast<int64_t>(period_ns_);
+            }
+
+            const uint64_t phase_ns = static_cast<uint64_t>(normalized_offset_ns);
+            uint64_t target_ns = phase_ns;
+
+            if (now_ns > phase_ns) {
+                const uint64_t delta = now_ns - phase_ns;
+                const uint64_t n = (delta + period_ns_ - 1) / period_ns_;
+                target_ns = phase_ns + n * period_ns_;
+            }
+
+            struct timespec target_time;
+            target_time.tv_sec = target_ns / 1000000000ULL;
+            target_time.tv_nsec = target_ns % 1000000000ULL;
+
+            int ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target_time, nullptr);
+            if (ret != 0) {
+                DEBUG_LOG_CERR << "[FIFOScheduler] first-cycle clock_nanosleep failed: "
+                          << strerror(ret) << std::endl;
+                return 0;
+            }
+
+            // Keep periodic base pinned to target to avoid drift accumulation.
+            first_job_arrival_time_ = target_time;
+
+            DEBUG_LOG_COUT << "[FIFOScheduler] T0 aligned to n*T+phase: "
+                      << first_job_arrival_time_.tv_sec << "."
+                      << std::setfill('0') << std::setw(3)
+                      << first_job_arrival_time_.tv_nsec / 1000000
+                      << " sec (offset=" << config_.offset_for_phase_ms << "ms)" << std::endl;
+        }
 
         initialized_ = true;
         current_cycle_ = 1;
 
-        // Convert T0 to microseconds and return
-        uint64_t arrival_time_us = static_cast<uint64_t>(first_job_arrival_time_.tv_sec) * 1000000ULL +
-                                   static_cast<uint64_t>(first_job_arrival_time_.tv_nsec) / 1000ULL;
+        // Return actual wakeup time for accurate timing analysis.
+        struct timespec actual_wakeup;
+        clock_gettime(CLOCK_MONOTONIC, &actual_wakeup);
+        uint64_t arrival_time_us = static_cast<uint64_t>(actual_wakeup.tv_sec) * 1000000ULL +
+                                   static_cast<uint64_t>(actual_wakeup.tv_nsec) / 1000ULL;
         return arrival_time_us;
     }
 
@@ -130,4 +179,3 @@ struct timespec FIFOScheduler::calculateNextCycleTime() {
 uint64_t FIFOScheduler::periodToNanoseconds(int period_ms) const {
     return (uint64_t)period_ms * 1000000ULL;
 }
-

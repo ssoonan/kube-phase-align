@@ -50,15 +50,15 @@ PINNING_MODE=0
 
 # Task list with their configs and phase offsets (ms)
 declare -A TASK_CONFIGS=(
-    ["lidar-grabber"]="lidar-grabber.yaml:0.0"
-    ["canbus-polling"]="canbus-polling.yaml:0.0"
-    ["dasm"]="dasm.yaml:0.0"
-    ["localization"]="localization.yaml:0.0"
-    ["ekf"]="ekf.yaml:0.0"
-    ["sfm"]="sfm.yaml:0.0"
-    ["lane"]="lane.yaml:0.0"
-    ["detection"]="detection.yaml:0.0"
-    ["planner"]="planner.yaml:0.0"
+    ["lidar-grabber"]="lidar-grabber.yaml:-1.0"
+    ["canbus-polling"]="canbus-polling.yaml:-1.0"
+    ["dasm"]="dasm.yaml:-1.0"
+    ["localization"]="localization.yaml:-1.0"
+    ["ekf"]="ekf.yaml:-1.0"
+    ["sfm"]="sfm.yaml:-1.0"
+    ["lane"]="lane.yaml:-1.0"
+    ["detection"]="detection.yaml:-1.0"
+    ["planner"]="planner.yaml:-1.0"
 )
 
 # Parse command line arguments

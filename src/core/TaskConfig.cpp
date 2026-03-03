@@ -68,7 +68,7 @@ bool TaskConfig::loadFromFile(const std::string& config_path) {
         sched_type = Utils::getEnvironmentVariable("SCHED_TYPE", "fifo");
         sched_runtime_ratio = Utils::getEnvironmentVariableAsDouble("SCHED_RUNTIME_RATIO", 0.8);
         hyper_period_ms = Utils::getEnvironmentVariableAsInt("HYPER_PERIOD_MS", 6600);
-        offset_for_phase_ms = Utils::getEnvironmentVariableAsDouble("OFFSET_FOR_PHASE_MS", 0.0);
+        offset_for_phase_ms = Utils::getEnvironmentVariableAsDouble("OFFSET_FOR_PHASE_MS", -1.0);
         shm_base_path = Utils::getEnvironmentVariable("SHARED_MEMORY_PATH", "/dev/shm/rtacc");
 
         return true;

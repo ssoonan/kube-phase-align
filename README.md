@@ -129,10 +129,11 @@ cmake --build . -j
 - `ENABLE_ASYNC_LOGGING` (default: `1`)
 - `SCHED_TYPE` (현재 `fifo` 사용)
 - `HYPER_PERIOD_MS` (default: `6600`)
-- `OFFSET_FOR_PHASE_MS` (default: `0.0`)
+- `OFFSET_FOR_PHASE_MS` (default: `-1.0`)
 - `SHARED_MEMORY_PATH` (default: `/dev/shm/rtacc`)
 
 > 중요: SHM 경로는 현재 코드 기준 `SHARED_MEMORY_PATH`를 사용합니다.
+> 중요: `OFFSET_FOR_PHASE_MS < 0`이면 첫 job은 즉시 시작합니다.
 > 중요: `ARCH` 값은 `config/hardware.yaml`의 `architectures`에 정의된 키 중 하나여야 합니다.
 
 ### 7.2 Logger 서버 실행

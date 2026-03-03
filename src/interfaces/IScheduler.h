@@ -17,7 +17,7 @@ struct SchedulingConfig {
     double runtime_ratio;             // DEADLINE runtime ratio (default 0.8)
 
     SchedulingConfig()
-        : task_name(""), period_ms(100), priority(99), offset_for_phase_ms(0.0),
+        : task_name(""), period_ms(100), priority(99), offset_for_phase_ms(-1.0),
           hyper_period_ms(6600), sched_type("fifo"), runtime_ratio(0.8) {}
 };
 

@@ -16,7 +16,7 @@
  *   - LOGGER_IP: Logger server IP (default: 127.0.0.1)
  *   - LOGGER_PORT: Logger server port (default: 9999)
  *   - LOG_BASE_PATH: Log directory (default: logs/)
- *   - OFFSET_FOR_PHASE_MS: Phase offset in ms (default: 0.0)
+ *   - OFFSET_FOR_PHASE_MS: Phase offset in ms (default: -1.0, immediate start)
  *   - HYPER_PERIOD_MS: Hyper period in ms (default: 6600)
  *   - SCHED_TYPE: Scheduler type (default: fifo)
  *   - ENABLE_ASYNC_LOGGING: Enable UDP logging (default: 1)

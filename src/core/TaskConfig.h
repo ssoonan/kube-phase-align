@@ -134,14 +134,14 @@ struct TaskConfig {
     std::string sched_type;            // From SCHED_TYPE env var (default: "fifo")
     double sched_runtime_ratio;        // From SCHED_RUNTIME_RATIO env var (default: 0.8)
     int hyper_period_ms;               // From HYPER_PERIOD_MS env var (default: 6600)
-    double offset_for_phase_ms;        // From OFFSET_FOR_PHASE_MS env var (default: 0.0)
+    double offset_for_phase_ms;        // From OFFSET_FOR_PHASE_MS env var (default: -1.0, immediate start)
     std::string shm_base_path;         // From SHARED_MEMORY_BASE_PATH env var
 
     TaskConfig()
         : id(0), period_ms(100),
           arch("aadp"), logger_ip("127.0.0.1"), logger_port(9999),
           sched_type("fifo"), sched_runtime_ratio(0.8),
-          hyper_period_ms(6600), offset_for_phase_ms(0.0),
+          hyper_period_ms(6600), offset_for_phase_ms(-1.0),
           shm_base_path("/dev/shm/rtacc") {}
 
     /**
