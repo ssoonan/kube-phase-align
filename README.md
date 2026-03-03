@@ -158,7 +158,27 @@ sudo ./scripts/run_all_tasks.sh --arch aadp
 - `--debug`
 - `--no-logger`
 - `--duration N`
+- `--phase-file <path>`
 - `--pinning`
+
+task별 phase는 `config/task_phases.conf`에서 설정합니다.
+
+```bash
+# 기본 파일 사용
+sudo ./scripts/run_all_tasks.sh --arch aadp
+
+# 사용자 파일 사용
+sudo ./scripts/run_all_tasks.sh --arch aadp --phase-file config/task_phases.conf
+```
+
+`task_phases.conf` 형식:
+
+```text
+# task=offset_ms
+planner=3.5
+ekf=1.0
+detection=-1.0
+```
 
 ### 7.5 `--arch`와 새 아키텍처 추가
 

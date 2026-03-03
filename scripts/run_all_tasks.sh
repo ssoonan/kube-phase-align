@@ -14,6 +14,7 @@
 #   --no-logger     Disable async UDP logging (use file logging)
 #   --duration N    Run for N seconds then stop (default: run until Ctrl+C)
 #   --arch ARCH     Set architecture (default: x86)
+#   --phase-file F  Per-task phase offset config file path
 #   --pinning       Pin tasks to CPU cores (0,1,2,...) using cgroup v2
 #
 # Environment Variables:
@@ -33,6 +34,7 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="$PROJECT_ROOT/build"
 CONFIG_DIR="$PROJECT_ROOT/config/tasks"
 LOG_DIR="$PROJECT_ROOT/logs"
+DEFAULT_PHASE_FILE="$PROJECT_ROOT/config/task_phases.conf"
 # LD_PRELOAD="$PROJECT_ROOT/phase-system/hooks/libphase_hook.so"
 
 # Configuration
@@ -47,19 +49,65 @@ HYPER_PERIOD_MS="${HYPER_PERIOD_MS:-6600}"
 DEBUG_MODE=0
 DURATION=0
 PINNING_MODE=0
+PHASE_FILE="${PHASE_FILE:-$DEFAULT_PHASE_FILE}"
 
-# Task list with their configs and phase offsets (ms)
+# Task list with their config files
 declare -A TASK_CONFIGS=(
-    ["lidar-grabber"]="lidar-grabber.yaml:-1.0"
-    ["canbus-polling"]="canbus-polling.yaml:-1.0"
-    ["dasm"]="dasm.yaml:-1.0"
-    ["localization"]="localization.yaml:-1.0"
-    ["ekf"]="ekf.yaml:-1.0"
-    ["sfm"]="sfm.yaml:-1.0"
-    ["lane"]="lane.yaml:-1.0"
-    ["detection"]="detection.yaml:-1.0"
-    ["planner"]="planner.yaml:-1.0"
+    ["lidar-grabber"]="lidar-grabber.yaml"
+    ["canbus-polling"]="canbus-polling.yaml"
+    ["dasm"]="dasm.yaml"
+    ["localization"]="localization.yaml"
+    ["ekf"]="ekf.yaml"
+    ["sfm"]="sfm.yaml"
+    ["lane"]="lane.yaml"
+    ["detection"]="detection.yaml"
+    ["planner"]="planner.yaml"
 )
+
+# Task phase offsets (ms): default immediate start (-1.0), overridden by phase file
+declare -A TASK_PHASE_OFFSETS=()
+for task_name in "${!TASK_CONFIGS[@]}"; do
+    TASK_PHASE_OFFSETS["$task_name"]="-1.0"
+done
+
+load_phase_offsets() {
+    local phase_file="$1"
+
+    if [ ! -f "$phase_file" ]; then
+        echo "[ERROR] Phase config file not found: $phase_file"
+        echo "[ERROR] Use --phase-file <path> or create $DEFAULT_PHASE_FILE"
+        exit 1
+    fi
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        # Remove comments and surrounding whitespace
+        line="${line%%#*}"
+        line="$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [ -z "$line" ] && continue
+
+        if [[ "$line" != *=* ]]; then
+            echo "[WARNING] Invalid phase line (ignored): $line"
+            continue
+        fi
+
+        local task_name="${line%%=*}"
+        local offset="${line#*=}"
+        task_name="$(echo "$task_name" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        offset="$(echo "$offset" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
+        if [ -z "${TASK_CONFIGS[$task_name]+x}" ]; then
+            echo "[WARNING] Unknown task in phase file (ignored): $task_name"
+            continue
+        fi
+
+        if ! [[ "$offset" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; then
+            echo "[WARNING] Invalid offset for task '$task_name' (ignored): $offset"
+            continue
+        fi
+
+        TASK_PHASE_OFFSETS["$task_name"]="$offset"
+    done < "$phase_file"
+}
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -80,6 +128,10 @@ while [[ $# -gt 0 ]]; do
             ARCH="$2"
             shift 2
             ;;
+        --phase-file)
+            PHASE_FILE="$2"
+            shift 2
+            ;;
         --pinning)
             PINNING_MODE=1
             shift
@@ -96,6 +148,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Load per-task phase offsets from config file
+load_phase_offsets "$PHASE_FILE"
+
 # Banner
 echo "=========================================="
 echo "  TaskRunner - All Tasks Launcher"
@@ -104,6 +159,7 @@ echo "Architecture: $ARCH"
 echo "Log Path: $LOG_BASE_PATH"
 echo "Async Logging: $ENABLE_ASYNC_LOGGING"
 echo "Hyper Period: ${HYPER_PERIOD_MS}ms"
+echo "Phase File: $PHASE_FILE"
 if [ $PINNING_MODE -eq 1 ]; then
     echo "CPU Pinning: Enabled (cgroup v2)"
 else
@@ -324,7 +380,8 @@ echo ""
 CPU_CORE=1
 
 for task_name in "${!TASK_CONFIGS[@]}"; do
-    IFS=':' read -r config_file offset <<< "${TASK_CONFIGS[$task_name]}"
+    config_file="${TASK_CONFIGS[$task_name]}"
+    offset="${TASK_PHASE_OFFSETS[$task_name]}"
     config_path="$CONFIG_DIR/$config_file"
 
     if [ ! -f "$config_path" ]; then
