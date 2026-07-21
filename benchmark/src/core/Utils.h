@@ -140,11 +140,11 @@ int getAvailableCpuCores();
  * - Average cycles per loop iteration
  *
  * @param arch Architecture name ("aadp", "x86", "agx-orin", "rpi4")
- * @param hardware_yaml_path Path to hardware.yaml (default: "config/hardware.yaml")
+ * @param hardware_yaml_path Path to hardware.yaml (default: "benchmark/config/hardware.yaml")
  * @return HardwareSpec structure
  */
 HardwareSpec loadHardwareSpec(const std::string& arch,
-                              const std::string& hardware_yaml_path = "config/hardware.yaml");
+                              const std::string& hardware_yaml_path = "benchmark/config/hardware.yaml");
 
 /**
  * @brief Get or load hardware specification (cached)

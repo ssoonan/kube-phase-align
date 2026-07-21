@@ -9,7 +9,7 @@ LOG_TAG="rtacc-realtime"
 # Default architecture
 ARCH="x86"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HARDWARE_CONFIG="${SCRIPT_DIR}/../config/hardware.yaml"
+HARDWARE_CONFIG="${SCRIPT_DIR}/../../benchmark/config/hardware.yaml"
 
 log_info() {
     echo "[${LOG_TAG}] $1"
@@ -51,7 +51,7 @@ print_usage() {
     echo ""
     echo "Options:"
     echo "  --arch ARCH              Architecture (aadp, x86, agx-orin, rpi4). Default: x86"
-    echo "  --config PATH            Path to hardware.yaml. Default: ../config/hardware.yaml"
+    echo "  --config PATH            Path to hardware.yaml. Default: benchmark/config/hardware.yaml"
     echo "  --help                   Show this help message"
     echo ""
     echo "Examples:"

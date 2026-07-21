@@ -5,7 +5,7 @@
 # Runs 5 experiments sequentially in background
 # Safe for tmux-less environments (Yocto boards)
 #
-# Usage: nohup ./experiments/run_all_experiments.sh > experiments.log 2>&1 &
+# Usage: nohup ./experiments/k8s/run_all_experiments.sh > experiments.log 2>&1 &
 #        tail -f experiments.log
 
 set -e

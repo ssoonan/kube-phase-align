@@ -9,7 +9,7 @@
 #### 1.1 Python 분석 스크립트 실행
 
 ```bash
-python scripts/analysis/run_analysis.py logs/
+python experiments/analysis/run_analysis.py logs/
 ```
 
 **생성 파일**:
@@ -69,14 +69,14 @@ Read: logs/plots/chain_1_e2e_hist.png
 #### 2.1 Percentile 분석 실행
 
 ```bash
-python scripts/analysis/chain_percentile_analysis.py experiments/experiment_YYYYMMDD_HHMMSS_*
+python experiments/analysis/chain_percentile_analysis.py experiments/experiment_YYYYMMDD_HHMMSS_*
 ```
 
 **참고**: 여러 실험 디렉토리를 한 번에 분석 가능 (wildcard 사용)
 
 **예시**:
 ```bash
-python scripts/analysis/chain_percentile_analysis.py \
+python experiments/analysis/chain_percentile_analysis.py \
     experiments/experiment_20260114_120000_baseline_scenario1 \
     experiments/experiment_20260114_130000_inphase_scenario1
 ```
@@ -290,7 +290,7 @@ Read: logs/k8s/experiment_*_inphase_*/plots/chain_1_e2e_hist.png
 Python에서 CDF 생성:
 
 ```bash
-python scripts/analysis/plot_cdf.py \
+python experiments/analysis/plot_cdf.py \
     logs/k8s/experiment_*_baseline_*/e2e_response_chain_1.txt \
     logs/k8s/experiment_*_inphase_*/e2e_response_chain_1.txt \
     --output logs/plots/cdf_comparison.png
@@ -303,11 +303,11 @@ python scripts/analysis/plot_cdf.py \
 #### 6.3 Box Plot (Run별 비교)
 
 ```bash
-python scripts/analysis/plot_boxplot.py \
+python experiments/analysis/plot_boxplot.py \
     experiments/experiment_*_baseline_*/chain_percentiles.csv \
     --output logs/plots/baseline_boxplot.png
 
-python scripts/analysis/plot_boxplot.py \
+python experiments/analysis/plot_boxplot.py \
     experiments/experiment_*_inphase_*/chain_percentiles.csv \
     --output logs/plots/inphase_boxplot.png
 ```

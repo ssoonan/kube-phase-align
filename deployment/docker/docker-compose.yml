@@ -22,7 +22,7 @@ services:
     volumes:
       - ./logs:/app/logs
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     restart: on-failure
@@ -44,7 +44,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:
@@ -67,7 +67,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:
@@ -90,7 +90,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:
@@ -113,7 +113,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:
@@ -136,7 +136,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:
@@ -159,7 +159,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:
@@ -183,7 +183,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:
@@ -208,7 +208,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:
@@ -233,7 +233,7 @@ services:
       - .env
     volumes:
       - shm-volume:/dev/shm/rtacc
-      - ../config:/app/config:ro
+      - ../../benchmark/config:/app/config:ro
     networks:
       - rtacc-net
     depends_on:

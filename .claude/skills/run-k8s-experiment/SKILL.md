@@ -177,7 +177,7 @@ kubectl logs -n rtacc -l app=phase-daemon --tail=50 -f
 #### 7.1 Percentile 분석 실행
 
 ```bash
-python scripts/analysis/chain_percentile_analysis.py logs/k8s/experiment_YYYYMMDD_HHMMSS_*
+python experiments/analysis/chain_percentile_analysis.py logs/k8s/experiment_YYYYMMDD_HHMMSS_*
 ```
 
 **생성 파일**:

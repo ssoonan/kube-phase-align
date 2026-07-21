@@ -78,13 +78,13 @@ if [ ! -f "$SCRIPT_DIR/Dockerfile.logger" ]; then
     exit 1
 fi
 
-if [ ! -d "$PROJECT_ROOT/src" ]; then
-    echo "[ERROR] Source directory not found: $PROJECT_ROOT/src"
+if [ ! -d "$PROJECT_ROOT/benchmark/src" ]; then
+    echo "[ERROR] Source directory not found: $PROJECT_ROOT/benchmark/src"
     exit 1
 fi
 
-if [ ! -f "$PROJECT_ROOT/CMakeLists.txt" ]; then
-    echo "[ERROR] CMakeLists.txt not found: $PROJECT_ROOT/CMakeLists.txt"
+if [ ! -f "$PROJECT_ROOT/benchmark/CMakeLists.txt" ]; then
+    echo "[ERROR] CMakeLists.txt not found: $PROJECT_ROOT/benchmark/CMakeLists.txt"
     exit 1
 fi
 
@@ -188,7 +188,7 @@ echo "Platform: $PLATFORMS"
 echo ""
 echo "To run Docker Compose:"
 echo "  cd $PROJECT_ROOT"
-echo "  docker compose -f docker/docker-compose.yml up -d"
+echo "  docker compose -f deployment/docker/docker-compose.yml up -d"
 echo ""
 echo "To build without pushing:"
 echo "  $SCRIPT_DIR/build-images.sh --no-push"

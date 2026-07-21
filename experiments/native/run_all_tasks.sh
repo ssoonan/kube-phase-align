@@ -7,7 +7,7 @@
 # Each task runs in its own process with independent scheduler
 #
 # Usage:
-#   ./scripts/run_all_tasks.sh [options]
+#   ./experiments/native/run_all_tasks.sh [options]
 #
 # Options:
 #   --debug         Enable debug logging (BUILD_TYPE_DEBUG)
@@ -30,11 +30,11 @@ set -e  # Exit on error
 
 # Default settings
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 BUILD_DIR="$PROJECT_ROOT/build"
-CONFIG_DIR="$PROJECT_ROOT/config/tasks"
+CONFIG_DIR="$PROJECT_ROOT/benchmark/config/tasks"
 LOG_DIR="$PROJECT_ROOT/logs"
-DEFAULT_PHASE_FILE="$PROJECT_ROOT/config/task_phases.conf"
+DEFAULT_PHASE_FILE="$PROJECT_ROOT/benchmark/config/task_phases.conf"
 # LD_PRELOAD="$PROJECT_ROOT/phase-system/hooks/libphase_hook.so"
 
 # Configuration

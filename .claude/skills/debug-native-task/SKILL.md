@@ -25,7 +25,7 @@ Detection task를 예시로 실행합니다:
 ```
 MCP: run_single_task(
     task_name="detection",
-    config_path="config/tasks/detection.yaml",
+    config_path="benchmark/config/tasks/detection.yaml",
     arch="x86",
     phase_hook_debug=true,
     logger_ip="127.0.0.1",
@@ -140,7 +140,7 @@ MCP: stop_task(pid=<PID>, force=true)
 ```
 MCP: run_single_task(
     task_name="lidar-grabber",
-    config_path="config/tasks/lidar-grabber.yaml",
+    config_path="benchmark/config/tasks/lidar-grabber.yaml",
     phase_hook_debug=true,
     offset_ms=0.0
 )
@@ -150,7 +150,7 @@ MCP: run_single_task(
 ```
 MCP: run_single_task(
     task_name="planner",
-    config_path="config/tasks/planner.yaml",
+    config_path="benchmark/config/tasks/planner.yaml",
     phase_hook_debug=true,
     offset_ms=0.0
 )

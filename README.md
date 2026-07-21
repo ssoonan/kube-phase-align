@@ -1,7 +1,19 @@
 # TaskRunner (WATERS2019 C++ Runtime)
 
 WATERS 2019 체인 워크로드를 **주기 기반(real-time) C++ task**로 실행하기 위한 런타임입니다.  
-이 문서는 `phase-system`(K8s/컨트롤 플레인) 설명은 제외하고, **현재 `src/` 코드 기준 task chain 구성/실행 방법**에 집중합니다.
+이 문서는 `phase-system`(K8s/컨트롤 플레인) 설명은 제외하고, **현재 `benchmark/src/` 코드 기준 task chain 구성/실행 방법**에 집중합니다.
+
+## 리포지토리 구성
+
+```text
+benchmark/       C++ runtime, CMake, task/hardware/phase YAML
+deployment/      Docker image 정의와 Kubernetes 매니페스트
+phase-system/    LD_PRELOAD hook, NRI plugin/daemon, CRD/controller (Kubebuilder)
+experiments/     native, k8s, analysis 실행·분석 도구
+scripts/setup/   호스트의 real-time 환경 설정 도구
+```
+
+`phase-system`의 Kubebuilder 트리는 CRD 기반 task metadata 수집과 phase 계산을 위한 확장 지점이므로 유지합니다. 현재 NRI 기반 주입 경로와는 별개로 발전시킬 수 있습니다.
 
 ## 1. 핵심 개념
 
@@ -13,7 +25,7 @@ WATERS 2019 체인 워크로드를 **주기 기반(real-time) C++ task**로 실�
 - 각 task는 `SCHED_FIFO` 기반 주기 실행(`period_ms`)을 수행합니다.
 - Task 간 데이터 전달은 현재 `SHM`(공유 메모리)로 구현되어 있습니다.
 
-## 2. 현재 체인 토폴로지 (config 기준)
+## 2. 현재 체인 토폴로지 (`benchmark/config` 기준)
 
 - Chain 1: `lidar-grabber -> localization -> ekf -> planner -> dasm`
 - Chain 2: `canbus-polling -> localization -> ekf -> planner -> dasm`
@@ -23,24 +35,24 @@ WATERS 2019 체인 워크로드를 **주기 기반(real-time) C++ task**로 실�
 
 > 참고: 현재 `planner`는 `MIDDLE`, 최종 `SINK`는 `dasm`입니다.
 
-## 3. 아키텍처 구조 (`src/`)
+## 3. 아키텍처 구조 (`benchmark/src/`)
 
-- `src/main.cpp`
+- `benchmark/src/main.cpp`
   - `TaskRunner` 생성/초기화/실행 진입점
-- `src/core/TaskRunner.*`
+- `benchmark/src/core/TaskRunner.*`
   - 설정 로드, scheduler/workload/communicator/logger 조립, 메인 루프 실행
   - 첫 cycle에서 communicator/logger를 지연 초기화(deferred init)
-- `src/core/TaskFactory.*`
+- `benchmark/src/core/TaskFactory.*`
   - 타입 문자열 기반 구현체 팩토리
-- `src/schedulers/FIFOScheduler.*`
+- `benchmark/src/schedulers/FIFOScheduler.*`
   - `SCHED_FIFO` 설정 + 주기 sleep(`clock_nanosleep`, absolute time)
-- `src/workloads/*Workload.*`
+- `benchmark/src/workloads/*Workload.*`
   - SOURCE/MIDDLE/SINK 타입별 실행 로직
-- `src/communicators/SHMCommunicator.*`
+- `benchmark/src/communicators/SHMCommunicator.*`
   - `/dev/shm` double-buffer lock-free 통신
-- `src/loggers/AsyncLogger.*`
+- `benchmark/src/loggers/AsyncLogger.*`
   - UDP 비동기 로깅 + 실패 시 파일 fallback
-- `src/logger_server.cpp`
+- `benchmark/src/logger_server.cpp`
   - UDP 로그 수신 후 CSV 저장
 
 ## 4. 데이터 프로토콜
@@ -67,7 +79,7 @@ Task 간 payload는 아래 레이아웃입니다.
 
 ## 5. 설정 파일
 
-### 5.1 Task YAML (`config/tasks/*.yaml`)
+### 5.1 Task YAML (`benchmark/config/tasks/*.yaml`)
 
 ```yaml
 task:
@@ -93,7 +105,7 @@ runtime:
           ticks: 6354526
 ```
 
-### 5.2 Hardware YAML (`config/hardware.yaml`)
+### 5.2 Hardware YAML (`benchmark/config/hardware.yaml`)
 
 - 아키텍처별 `cpu_frequency_hz`, `gpu_frequency_hz`, `avg_cycles_per_loop` 정의
 - workload 실행 시 `ticks -> 지연 시간` 변환에 사용
@@ -101,10 +113,8 @@ runtime:
 ## 6. 빌드
 
 ```bash
-mkdir -p build
-cd build
-cmake .. -DCMAKE_BUILD_TYPE=Production
-cmake --build . -j
+cmake -S benchmark -B build -DCMAKE_BUILD_TYPE=Production
+cmake --build build -j
 ```
 
 생성 바이너리:
@@ -114,8 +124,8 @@ cmake --build . -j
 디버그 빌드:
 
 ```bash
-cmake .. -DCMAKE_BUILD_TYPE=Debug
-cmake --build . -j
+cmake -S benchmark -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j
 ```
 
 ## 7. 실행 방법
@@ -134,7 +144,7 @@ cmake --build . -j
 
 > 중요: SHM 경로는 현재 코드 기준 `SHARED_MEMORY_PATH`를 사용합니다.
 > 중요: `OFFSET_FOR_PHASE_MS < 0`이면 첫 job은 즉시 시작합니다.
-> 중요: `ARCH` 값은 `config/hardware.yaml`의 `architectures`에 정의된 키 중 하나여야 합니다.
+> 중요: `ARCH` 값은 `benchmark/config/hardware.yaml`의 `architectures`에 정의된 키 중 하나여야 합니다.
 
 ### 7.2 Logger 서버 실행
 
@@ -145,13 +155,13 @@ cmake --build . -j
 ### 7.3 단일 task 실행
 
 ```bash
-sudo env ARCH=x86 LOG_BASE_PATH=logs/ ./build/main config/tasks/detection.yaml
+sudo env ARCH=x86 LOG_BASE_PATH=logs/ ./build/main benchmark/config/tasks/detection.yaml
 ```
 
 ### 7.4 전체 task 실행
 
 ```bash
-sudo ./scripts/run_all_tasks.sh --arch aadp
+sudo ./experiments/native/run_all_tasks.sh --arch aadp
 ```
 
 자주 쓰는 옵션:
@@ -161,14 +171,14 @@ sudo ./scripts/run_all_tasks.sh --arch aadp
 - `--phase-file <path>`
 - `--pinning`
 
-task별 phase는 `config/task_phases.conf`에서 설정합니다.
+task별 phase는 `benchmark/config/task_phases.conf`에서 설정합니다.
 
 ```bash
 # 기본 파일 사용
-sudo ./scripts/run_all_tasks.sh --arch aadp
+sudo ./experiments/native/run_all_tasks.sh --arch aadp
 
 # 사용자 파일 사용
-sudo ./scripts/run_all_tasks.sh --arch aadp --phase-file config/task_phases.conf
+sudo ./experiments/native/run_all_tasks.sh --arch aadp --phase-file benchmark/config/task_phases.conf
 ```
 
 `task_phases.conf` 형식:
@@ -182,16 +192,16 @@ detection=-1.0
 
 ### 7.5 `--arch`와 새 아키텍처 추가
 
-- `--arch <값>`은 `config/hardware.yaml`의 `architectures` 항목 중 하나를 사용해야 합니다.
+- `--arch <값>`은 `benchmark/config/hardware.yaml`의 `architectures` 항목 중 하나를 사용해야 합니다.
   - 예: `aadp`, `x86`, `agx-orin`, `rpi4`
 - 새 아키텍처를 추가하려면 아래를 모두 반영해야 합니다.
-  1. `config/hardware.yaml`에 새 architecture(`cpu_frequency_hz`, `gpu_frequency_hz`, `avg_cycles_per_loop`) 추가
-  2. `config/tasks/*.yaml`의 각 `runtime.execution_phases[].ticks`에 해당 architecture의 `ticks` 추가
+  1. `benchmark/config/hardware.yaml`에 새 architecture(`cpu_frequency_hz`, `gpu_frequency_hz`, `avg_cycles_per_loop`) 추가
+  2. `benchmark/config/tasks/*.yaml`의 각 `runtime.execution_phases[].ticks`에 해당 architecture의 `ticks` 추가
 - 즉, 하드웨어 스펙만 추가하면 끝이 아니라, 각 task의 phase tick도 아키텍처별로 같이 정의되어야 정상 시뮬레이션이 됩니다.
 
 ## 8. 로그 산출물
 
-`sudo ./scripts/run_all_tasks.sh --arch aadp` 실행 결과는 기본적으로 `logs/` 폴더에 저장됩니다.
+`sudo ./experiments/native/run_all_tasks.sh --arch aadp` 실행 결과는 기본적으로 `logs/` 폴더에 저장됩니다.
 
 - 프로세스 stdout/stderr 로그
   - `logs/logger-server.log`
@@ -214,7 +224,7 @@ detection=-1.0
 실행 로그를 기준으로 그래프를 생성하려면:
 
 ```bash
-python scripts/analysis/run_analysis.py
+python experiments/analysis/run_analysis.py
 ```
 
 기본적으로 `logs/`(및 `logs/docker`, `logs/k8s`가 있으면 함께)를 분석하고, 결과 그래프는 `data/` 하위 폴더에 저장됩니다.
@@ -230,14 +240,14 @@ pip install pandas matplotlib numpy seaborn
 
 ## 10. 새 체인/태스크 추가 절차
 
-1. `config/tasks/<new-task>.yaml` 추가
+1. `benchmark/config/tasks/<new-task>.yaml` 추가
 2. `task.type`에 맞춰 통신 정의
    - SOURCE: `outputs.size`
    - MIDDLE: `inputs[]` + `outputs.size`
    - SINK: `inputs[]`
 3. `chainId`를 체인 설계에 맞게 지정
 4. `runtime.execution_phases[].ticks`에 arch별 값을 입력
-5. 필요 시 `scripts/run_all_tasks.sh`의 `TASK_CONFIGS`에 등록
+5. 필요 시 `experiments/native/run_all_tasks.sh`의 `TASK_CONFIGS`에 등록
 
 ## 11. 주의 사항
 

@@ -104,7 +104,7 @@ ps aux | grep task-runner
 실험이 완료되면 Python 분석 스크립트를 실행합니다.
 
 ```bash
-python scripts/analysis/run_analysis.py logs/
+python experiments/analysis/run_analysis.py logs/
 ```
 
 **생성되는 파일**:

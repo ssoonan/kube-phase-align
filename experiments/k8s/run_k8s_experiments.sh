@@ -15,21 +15,22 @@
 # Architecture Support:
 #   - x86: Local x86 machine (default)
 #   - agx-orin: NVIDIA AGX Orin via SSH
+#   - aadp: AADP target
 #
 # Supports two scenarios:
 #   1. Quick Deployment: Deploy all tasks at once, run, delete tasks only
 #   2. K3s Cluster Restart: Full cluster restart between each run
 #
-# Usage: sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --mode vanilla
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --mode in-phase
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 1,2 --nums 10 --arch x86 --mode phase
-#        sudo ./experiments/run_k8s_experiments.sh --scenario 1 --nums 10 --mode phase --hook-mode oci-hook
+# Usage: sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10
+#        sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode vanilla
+#        sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode in-phase
+#        sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1,2 --nums 10 --arch x86 --mode phase
+#        sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode phase --hook-mode oci-hook
 #
 # Arguments:
 #   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
 #   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
-#   --arch ARCH             Target architecture: x86 or agx-orin (default: x86)
+#   --arch ARCH             Target architecture: x86, agx-orin, or aadp (default: x86)
 #   --mode MODE             Experiment mode: vanilla, in-phase, or phase (default: phase)
 #   --hook-mode HOOK_MODE   Hook mode: oci-hook or ld-preload (default: ld-preload, only for in-phase/phase)
 
@@ -40,7 +41,7 @@ set -e
 # =========================================
 
 # Base directory
-BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 K8S_DIR="$BASE_DIR/deployment/k8s"
 PHASE_SYSTEM_DIR="$BASE_DIR/phase-system"
 PHASE_HOOKS_DIR="$PHASE_SYSTEM_DIR/hooks"
@@ -89,7 +90,7 @@ Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--arch <arch>] [--mode 
 Arguments:
   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
   --nums NUM_RUNS         Number of experiment runs per scenario (default: 10)
-  --arch ARCH             Target architecture: x86 or agx-orin (default: x86)
+  --arch ARCH             Target architecture: x86, agx-orin, or aadp (default: x86)
   --mode MODE             Experiment mode: vanilla, in-phase, or phase (default: phase)
   --hook-mode HOOK_MODE   Hook mode: oci-hook or ld-preload (default: ld-preload, only for in-phase/phase)
 
@@ -105,6 +106,7 @@ Hook Modes (only applicable when mode is in-phase or phase):
 Architecture Support:
   - x86:       Local x86 machine (uses local kubectx 'default')
   - agx-orin:  NVIDIA AGX Orin via SSH (uses kubectx 'agx-orin')
+  - aadp:      AADP target
 
 Environment Setup:
   - x86:       Runs local realtime setup script
@@ -122,7 +124,6 @@ Scenarios:
   1: Quick Deployment - Deploy all tasks once per run
   2: K3s Cluster Restart - Full cluster restart between runs
 EOF
-    exit 1
 }
 
 log_info() {
@@ -179,9 +180,14 @@ while [[ $# -gt 0 ]]; do
             fi
             shift 2
             ;;
+        --help|-h)
+            print_usage
+            exit 0
+            ;;
         *)
             log_error "Unknown option: $1"
             print_usage
+            exit 1
             ;;
     esac
 done
@@ -189,6 +195,7 @@ done
 if [ -z "$SCENARIOS" ]; then
     log_error "Missing required argument: --scenario"
     print_usage
+    exit 1
 fi
 
 # Validate scenarios

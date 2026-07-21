@@ -10,5 +10,5 @@ spec:
   storageClassName: manual
   persistentVolumeReclaimPolicy: Retain
   hostPath:
-    path: "$PROJECT_ROOT/config"
+    path: "$PROJECT_ROOT/benchmark/config"
     type: Directory
