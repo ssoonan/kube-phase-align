@@ -1,6 +1,6 @@
 architectures:
   aadp:
-    cpu_frequency_hz: 2200000000   # 1.7 GHz (Neoverse N1 기준)
+    cpu_frequency_hz: 2200000000   # 2.2 GHz (Neoverse N1 기준)
     gpu_frequency_hz: 1215000000   # 1.21 GHz (RTX A4500 Embedded 기준)
     avg_cycles_per_loop: 16        # AADP 기준 측정값
 
