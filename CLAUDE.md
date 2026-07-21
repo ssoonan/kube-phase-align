@@ -533,7 +533,7 @@ export HYPER_PERIOD_MS=6600             # Hyper period (ms)
 export OFFSET_FOR_PHASE_MS=0.0          # Phase offset (ms)
 
 # 선택적 환경 변수
-export SHARED_MEMORY_BASE_PATH=/dev/shm/rtacc
+export SHARED_MEMORY_PATH=/dev/shm/rtacc
 export LOG_BASE_PATH=logs/
 export SCHED_TYPE=fifo                  # fifo or deadline
 export SCHED_RUNTIME_RATIO=0.8          # SCHED_DEADLINE runtime ratio

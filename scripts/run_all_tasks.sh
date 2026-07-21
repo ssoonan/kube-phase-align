@@ -197,7 +197,7 @@ export LOGGER_IP
 export LOGGER_PORT
 export ENABLE_ASYNC_LOGGING
 export HYPER_PERIOD_MS
-export SHARED_MEMORY_BASE_PATH="/dev/shm/rtacc"
+export SHARED_MEMORY_PATH="/dev/shm/rtacc"
 # export LD_PRELOAD
 
 # Array to store PIDs

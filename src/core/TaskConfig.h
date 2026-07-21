@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <cstdint>
 
 // Forward declaration
 enum class TaskType;
@@ -135,7 +136,7 @@ struct TaskConfig {
     double sched_runtime_ratio;        // From SCHED_RUNTIME_RATIO env var (default: 0.8)
     int hyper_period_ms;               // From HYPER_PERIOD_MS env var (default: 6600)
     double offset_for_phase_ms;        // From OFFSET_FOR_PHASE_MS env var (default: -1.0, immediate start)
-    std::string shm_base_path;         // From SHARED_MEMORY_BASE_PATH env var
+    std::string shm_base_path;         // From SHARED_MEMORY_PATH env var
 
     TaskConfig()
         : id(0), period_ms(100),
