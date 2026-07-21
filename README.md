@@ -162,6 +162,7 @@ sudo env ARCH=x86 LOG_BASE_PATH=logs/ ./build/main benchmark/config/tasks/detect
 
 ```bash
 sudo ./experiments/native/run_all_tasks.sh --arch aadp
+# 해당 스크립트를 통해 7.1의 환경 변수 주입
 ```
 
 자주 쓰는 옵션:
@@ -255,3 +256,132 @@ pip install pandas matplotlib numpy seaborn
 - `TaskHeader + AccumulatedChain` 메타데이터가 `output_size`에 포함되어야 합니다.
 - `SINK`(`dasm`)는 내부적으로 최대 32개 chain을 임시 버퍼에 수집합니다.
 - 현재 communicator는 `SHM` 구현만 활성화되어 있습니다.
+
+## 12. K3s phase-alignment 실험
+
+### 12.1 실험 질문
+
+Container startup latency 때문에 task의 최초 절대 phase가 deployment마다 달라질
+때, task-level phase alignment가 run별 maximum E2E latency를 결정적으로 만드는지
+검증한다.
+
+분석 단위는 개별 E2E sample의 분산이 아니다. 각 deployment를 1개 run으로 보고,
+측정 구간에서 chain별 maximum data age(MDA)를 하나씩 뽑는다.
+
+```text
+deployment run r
+  -> e2e_chain_k.csv
+  -> MDA[r, k] = max(e2e_latency_us), excluding an unaligned first job
+
+final comparison
+  -> distribution of MDA[:, k] across repeated deployments
+```
+
+정상적인 기대 결과는 다음과 같다.
+
+- `vanilla`: container startup 차이로 run별 MDA가 달라진다.
+- `oci-hook`: container-level 비교군. Task 준비 지연 전에 개입하므로 변동이 남는다.
+- `ld-preload`: 제안 방식. 두 번째 job부터 phase가 정렬되어 run별 MDA가 거의 같다.
+
+논문 설정은 모든 Pod가 Running이 된 후 120초 측정하고 configuration별 100회
+반복한다. 개발 중에는 작은 `--nums`로 먼저 기능을 확인한 뒤 100회로 확장한다.
+
+### 12.2 실험 구성
+
+| Runner 설정 | Phase system | Hook | 목적 |
+|---|---|---|---|
+| `--mode vanilla` | off | 없음 | baseline |
+| `--mode phase --hook-mode oci-hook` | on | legacy `startContainer` | container-level 비교군 |
+| `--mode phase --hook-mode ld-preload` | on | `clock_nanosleep` | 제안 방식 |
+| `--mode in-phase` | on, phase=0 | 선택 가능 | injection/정렬 기능 진단 |
+
+`phase` mode는 phase를 즉석에서 계산한다는 뜻이 아니다. 현재 phase 값은
+`deployment/k8s/08-phase-daemon-configmap.yaml`에서 읽는다. Kubebuilder
+controller 기반 자동 계산 경로는 보존되어 있지만 기본 배포에는 포함되지 않는다.
+
+### 12.3 Local image build와 K3s import
+
+Registry push 대신 Docker에서 ARM64 image를 빌드한 후 하나의 tar로 저장해 K3s
+containerd에 import한다.
+
+```bash
+sudo ./deployment/docker/build-images.sh --arch arm64 --no-push
+sudo ./phase-system/deployment/docker/build-images.sh \
+  --target all --arch arm64 --no-push
+
+sudo docker save -o /tmp/kube-phase-images.tar \
+  ghcr.io/snu-rtos/rtacc:latest \
+  ghcr.io/snu-rtos/rtacc:logger \
+  ghcr.io/snu-rtos/rtacc:nri \
+  ghcr.io/snu-rtos/rtacc:phase-daemon
+
+sudo k3s ctr images import /tmp/kube-phase-images.tar
+sudo k3s ctr images ls | grep ghcr.io/snu-rtos/rtacc
+```
+
+K8s manifest는 import한 local image를 사용할 수 있도록
+`imagePullPolicy: IfNotPresent`로 설정되어 있다.
+
+### 12.4 Preflight
+
+```bash
+kubectl get nodes
+sudo k3s ctr plugins ls | grep nri
+test -S /run/nri/nri.sock
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+```
+
+Timing 측정 시 CPU governor는 `performance`로 고정해야 한다. Task Pod는
+`type=task`, `app=<task-name>` label이 있어야 NRI injection 대상이 된다.
+
+### 12.5 반복 실행
+
+Scenario 1은 각 run마다 task/logger Deployment를 새로 생성하므로 container
+startup에 따른 phase 변동을 관찰하는 기본 실험이다.
+
+```bash
+# 빠른 검증
+sudo ./experiments/k8s/run_k8s_experiments.sh \
+  --scenario 1 --nums 3 --arch aadp --mode vanilla
+
+sudo ./experiments/k8s/run_k8s_experiments.sh \
+  --scenario 1 --nums 3 --arch aadp \
+  --mode phase --hook-mode oci-hook
+
+sudo ./experiments/k8s/run_k8s_experiments.sh \
+  --scenario 1 --nums 3 --arch aadp \
+  --mode phase --hook-mode ld-preload
+```
+
+결과는 다음 형태로 저장된다.
+
+```text
+experiments/experiment_<timestamp>_<mode>_<hook>_<arch>/
+└── scenario1_run_<N>/
+    ├── e2e_chain_<id>.csv
+    ├── individual_task_<task>.csv
+    ├── pod_status.txt
+    └── k8s_events.txt
+```
+
+현재 반복 runner의 core map은 AADP 전체 9-task 실행을 기준으로 한다. 4-core
+Raspberry Pi에서는 그대로 실행하지 말고 Chain 3만 `logger=0`, `sfm=1`,
+`planner=2`, `dasm=3`으로 배포하는 별도 profile을 사용해야 한다.
+
+### 12.6 Run별 MDA 비교
+
+세 configuration의 실험 디렉터리를 순서대로 넘긴다.
+
+```bash
+python experiments/analysis/chain_comparison_analysis.py \
+  experiments/<vanilla> \
+  experiments/<legacy-container-hook> \
+  experiments/<proposed-ld-preload>
+```
+
+출력의 핵심은 chain별 `std_max_ms`와 범위다. 제안 방식은 평균 E2E latency가
+항상 같아야 한다는 뜻이 아니라, 반복 deployment에서 관측한 maximum의 분포가
+좁아져야 한다. 논문 결과의 기준값은 모든 chain에서 `std_max_ms <= 0.01`이었다.
+
+Phase-system의 상세 구조와 legacy 분류는
+[`phase-system/README.md`](phase-system/README.md)를 참고한다.
