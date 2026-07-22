@@ -17,7 +17,7 @@ grid에 맞춥니다. WATERS 2019 Challenge를 기반으로 C++ task runtime으�
 
 ```mermaid
 flowchart LR
-    CM[Phase offsets<br/>ConfigMap] -->|watch| DAEMON[Phase Coordinator]
+    CM[Phase offsets<br/>ConfigMap] -->|watch| DAEMON[Phase Daemon]
     KUBELET[kubelet / containerd] --> NRI[NRI plugin]
     NRI -->|mount hook library<br/>set LD_PRELOAD + TASK_NAME| TASK[Periodic task container]
     TASK -->|first absolute sleep| HOOK[clock_nanosleep interposer]
@@ -28,11 +28,11 @@ flowchart LR
 1. Task의 첫 job은 container가 준비되는 즉시 실행됩니다.
 2. NRI가 task source나 task image를 변경하지 않고 interposer와 환경변수를
    container에 주입합니다.
-3. Interposer은 첫 clock_nanosleep 요청 시 Phase Coordinator에서 task의 period와 phase를
+3. Interposer은 첫 clock_nanosleep 요청 시 Phase Daemon에서 task의 period와 phase를
    받아 다음 정렬 시각 `T0`를 계산합니다.
 4. 두 번째 job부터 기존 주기를 유지한 채 절대 phase에 정렬합니다.
 
-Phase Coordinator의 현재 기준식은 다음과 같습니다.
+Phase Daemon의 현재 기준식은 다음과 같습니다.
 
 ```text
 T0 = ceil(now / period_i) * period_i + phase_i
@@ -45,7 +45,7 @@ T0 = ceil(now / period_i) * period_i + phase_i
 | C++ benchmark runtime | WATERS 2019 기반 SOURCE/MIDDLE/SINK task를 `SCHED_FIFO` 주기로 실행 |
 | NRI phase hook | 대상 Pod를 식별하고 hook library, `LD_PRELOAD`, `TASK_NAME`을 주입 |
 | `libphase_hook.so` | `clock_nanosleep(TIMER_ABSTIME)`을 interpose하여 release 시각 보정 |
-| Phase Coordinator | ConfigMap의 task별 phase/period를 cache하고 UDS로 정렬 시각 제공 |
+| Phase Daemon | ConfigMap의 task별 phase/period를 cache하고 UDS로 정렬 시각 제공 |
 | NRI core-binding plugin | Pod annotation의 `core-id`를 container cpuset에 반영 |
 | Logger와 분석 도구 | task/E2E latency를 CSV로 수집하고 run별 maximum data age(MDA)를 비교 |
 
@@ -62,7 +62,7 @@ CRD metadata로 phase를 자동 계산하기 위한 확장 지점이며 기본 �
 benchmark/          C++ real-time task runtime, task/hardware/phase 설정
 deployment/docker/  Benchmark와 logger container image, Docker Compose
 deployment/k8s/     K3s/Kubernetes 리소스와 배포 스크립트
-phase-system/       NRI plugins, LD_PRELOAD hook, Phase Coordinator, controller 확장점
+phase-system/       NRI plugins, LD_PRELOAD hook, Phase Daemon, controller 확장점
 experiments/        Native/Kubernetes 반복 실행과 결과 분석 도구
 scripts/setup/      CPU governor와 real-time host 환경 설정
 ```
@@ -180,6 +180,31 @@ CPU/GPU frequency와 `avg_cycles_per_loop`를 정의합니다. CPU workload의 l
 반복합니다. 그러므로 target machine에서는 CPU governor를 고정한 상태에서 이 값을
 보정해야 YAML tick이 의도한 execution time에 대응합니다. GPU phase는
 `ticks / gpu_frequency_hz`만큼 sleep하여 duration을 모델링합니다.
+
+#### `avg_cycles_per_loop` 보정
+
+ARM64 target에서는 [`scripts/setup/calibrate_avg_cycles_per_loop.sh`](scripts/setup/calibrate_avg_cycles_per_loop.sh)가
+benchmark의 `Utils::delay_cycles()`와 **동일한** 8 `add` + 8 `sub` AArch64 loop body를
+반복 측정합니다. 가능한 경우 `perf_event_open`의 hardware CPU-cycle counter를 사용하고,
+권한이 없으면 `hardware.yaml`의 고정 CPU frequency를 이용한 시간 기반 측정으로
+fallback합니다. governor를 먼저 고정하고, workload에 사용하지 않을 core 하나에
+pinning해 실행하세요.
+
+```bash
+sudo ./scripts/setup/rtacc-realtime-setup.sh --arch aadp
+./scripts/setup/calibrate_avg_cycles_per_loop.sh --arch aadp --core 3
+```
+
+출력의 다음 값을 해당 architecture의 `benchmark/config/hardware.yaml`에 반영합니다.
+
+```text
+[calibrate] hardware.yaml: avg_cycles_per_loop: 16.123456
+```
+
+기본값은 sample 14회, 각 100,000,000 loop이며, 정렬 후 최저/최고 2개씩을 버린
+trimmed mean입니다. 짧은 확인은 `--loops`, `--samples`, `--trim`으로 조절할 수
+있지만, 실제 tick 보정에는 기본값 또는 그 이상의 측정량을 권장합니다. 이 helper는
+현재 `a.c`의 `standard_code_arm`을 기준으로 하므로 AArch64에서만 빌드됩니다.
 
 Benchmark에서 기록하는 `response_time_us`는 task가 실제 release된 시점부터
 completion까지이고, `e2e_latency_us`는 source release부터 sink completion까지입니다.
@@ -337,7 +362,7 @@ chain별 maximum의 표준편차와 범위이며, 제안 방식은 반복 deploy
 | Hook mode | `deployment/k8s/12-nri-phase-hook-configmap.yaml` |
 | Task label | `type=task`, `app=<task-name>` |
 | Core binding | Pod template annotation `core-id` |
-| Phase Coordinator socket | `/dev/shm/rtacc/phase-daemon.sock` |
+| Phase Daemon socket | `/dev/shm/rtacc/phase-daemon.sock` |
 | Hook library | `/opt/nri/hooks/libphase_hook.so` |
 | Shared memory | `/dev/shm/rtacc` |
 | Logger | UDP `9999`, CSV output |
