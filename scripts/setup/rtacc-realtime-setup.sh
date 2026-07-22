@@ -8,8 +8,9 @@ LOG_TAG="rtacc-realtime"
 
 # Default architecture
 ARCH="x86"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HARDWARE_CONFIG="${SCRIPT_DIR}/../../benchmark/config/hardware.yaml"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+HARDWARE_CONFIG="${PROJECT_ROOT}/benchmark/config/hardware.yaml"
 
 log_info() {
     echo "[${LOG_TAG}] $1"

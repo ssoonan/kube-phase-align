@@ -22,7 +22,7 @@ spec:
       containers:
       - name: logger
         image: ghcr.io/snu-rtos/rtacc:logger
-        imagePullPolicy: Always
+        imagePullPolicy: IfNotPresent
         command: ["/app/logger-server"]
         args: ["--port", "9999", "--log-path", "/app/logs/", "--debug"]
         envFrom:

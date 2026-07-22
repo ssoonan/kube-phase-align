@@ -1,7 +1,9 @@
 /*
- * OCI Hook - Standalone binary for OCI startContainer hook
+ * LEGACY COMPARISON: OCI startContainer hook
  *
- * This binary is executed by containerd/CRI-O before container execve.
+ * Retained to reproduce the paper's container-level hook comparison. It runs
+ * before task initialization and therefore cannot remove the remaining
+ * non-deterministic preparation latency. It is not the proposed mechanism.
  * It performs phase alignment by:
  *   1. Reading TASK_NAME from environment
  *   2. Querying phase daemon for T0
@@ -33,7 +35,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "phase_core.h"
+#include "phase_daemon_client.h"
 
 int main(int argc, char *argv[]) {
     (void)argc;  // Unused
@@ -62,7 +64,7 @@ int main(int argc, char *argv[]) {
 
     // 3. Query phase daemon for T0 and phase offset
     phase_alignment_result_t result;
-    if (phase_core_query_daemon(task_name, socket_path, &result) != 0) {
+    if (phase_daemon_query(task_name, socket_path, &result) != 0) {
         fprintf(stderr, "[OCIHook] ERROR: Failed to query phase daemon for task %s\n", task_name);
         fprintf(stderr, "[OCIHook] Make sure phase-daemon is running and accessible\n");
         return 1;

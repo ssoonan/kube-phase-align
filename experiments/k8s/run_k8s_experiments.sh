@@ -9,7 +9,7 @@
 #   3. phase:    NRI plugin ON, phase daemon ON with calculated offsets (default)
 #
 # Hook Modes (for in-phase/phase only):
-#   - oci-hook:   Uses OCI startContainer hook (runs BEFORE container starts)
+#   - oci-hook:   Legacy container-level comparison (runs BEFORE task startup)
 #   - ld-preload: Uses LD_PRELOAD mechanism (runs AFTER container starts) (default)
 #
 # Architecture Support:
@@ -21,11 +21,11 @@
 #   1. Quick Deployment: Deploy all tasks at once, run, delete tasks only
 #   2. K3s Cluster Restart: Full cluster restart between each run
 #
-# Usage: sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10
-#        sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode vanilla
-#        sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode in-phase
-#        sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1,2 --nums 10 --arch x86 --mode phase
-#        sudo ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode phase --hook-mode oci-hook
+# Usage: ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10
+#        ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode vanilla
+#        ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode in-phase
+#        ./experiments/k8s/run_k8s_experiments.sh --scenario 1,2 --nums 10 --arch x86 --mode phase
+#        ./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 10 --mode phase --hook-mode oci-hook
 #
 # Arguments:
 #   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
@@ -33,6 +33,8 @@
 #   --arch ARCH             Target architecture: x86, agx-orin, or aadp (default: x86)
 #   --mode MODE             Experiment mode: vanilla, in-phase, or phase (default: phase)
 #   --hook-mode HOOK_MODE   Hook mode: oci-hook or ld-preload (default: ld-preload, only for in-phase/phase)
+#   --profile PROFILE       Task/core profile: full or chain3 (default: full)
+#   --duration SECONDS      Measurement duration per run (default: 120)
 
 set -e
 
@@ -59,6 +61,8 @@ EXEC_TIME=120
 ARCH="x86"  # x86 or agx-orin
 MODE="phase"  # vanilla, in-phase, or phase (default)
 HOOK_MODE="ld-preload"  # oci-hook or ld-preload (default)
+TASK_PROFILE="full"  # full or chain3
+SETUP_HOST_RT=false
 
 # AGX Orin SSH Configuration
 ORIN_SSH_HOST="rtos-orin1@147.46.89.166"
@@ -79,13 +83,51 @@ declare -A CORE_ASSIGNMENTS=(
     ["28-dasm-deployment.yaml"]="10"
 )
 
+# Deployment manifests selected by the task/core profile. The full profile is
+# for the AADP target. chain3 is the 4-core functional-test profile:
+# logger=0, sfm=1, planner=2, dasm=3.
+TASK_MANIFESTS=()
+
+configure_task_profile() {
+    case "$TASK_PROFILE" in
+        full)
+            TASK_MANIFESTS=(
+                "20-detection-deployment.yaml"
+                "21-sfm-deployment.yaml"
+                "22-lane-deployment.yaml"
+                "23-lidar-grabber-deployment.yaml"
+                "24-canbus-polling-deployment.yaml"
+                "25-localization-deployment.yaml"
+                "26-ekf-deployment.yaml"
+                "27-planner-deployment.yaml"
+                "28-dasm-deployment.yaml"
+            )
+            ;;
+        chain3)
+            TASK_MANIFESTS=(
+                "21-sfm-deployment.yaml"
+                "27-planner-deployment.yaml"
+                "28-dasm-deployment.yaml"
+            )
+            CORE_ASSIGNMENTS["logger"]="0"
+            CORE_ASSIGNMENTS["21-sfm-deployment.yaml"]="1"
+            CORE_ASSIGNMENTS["27-planner-deployment.yaml"]="2"
+            CORE_ASSIGNMENTS["28-dasm-deployment.yaml"]="3"
+            ;;
+        *)
+            log_error "Invalid task profile: $TASK_PROFILE (must be full or chain3)"
+            return 1
+            ;;
+    esac
+}
+
 # =========================================
 # Helper Functions
 # =========================================
 
 print_usage() {
     cat << EOF
-Usage: sudo $0 --scenario <scenarios> --nums <num_runs> [--arch <arch>] [--mode <mode>] [--hook-mode <hook_mode>]
+Usage: $0 --scenario <scenarios> --nums <num_runs> [--arch <arch>] [--mode <mode>] [--hook-mode <hook_mode>]
 
 Arguments:
   --scenario SCENARIOS    Comma-separated scenario numbers (1, 2, or 1,2) [required]
@@ -93,6 +135,9 @@ Arguments:
   --arch ARCH             Target architecture: x86, agx-orin, or aadp (default: x86)
   --mode MODE             Experiment mode: vanilla, in-phase, or phase (default: phase)
   --hook-mode HOOK_MODE   Hook mode: oci-hook or ld-preload (default: ld-preload, only for in-phase/phase)
+  --profile PROFILE       Task/core profile: full or chain3 (default: full)
+  --duration SECONDS      Measurement duration per run (default: 120)
+  --setup-host-rt         Explicitly run the privileged host RT/CPU setup first
 
 Modes:
   vanilla:   NRI plugin disabled, phase daemon disabled
@@ -100,7 +145,7 @@ Modes:
   phase:     NRI plugin enabled, phase daemon enabled with calculated offsets (full system)
 
 Hook Modes (only applicable when mode is in-phase or phase):
-  oci-hook:   Uses OCI startContainer hook (runs BEFORE container starts)
+  oci-hook:   Legacy container-level comparison (runs BEFORE task startup)
   ld-preload: Uses LD_PRELOAD mechanism (runs AFTER container starts) (default)
 
 Architecture Support:
@@ -113,16 +158,21 @@ Environment Setup:
   - agx-orin:  Runs realtime setup via SSH on remote AGX Orin
 
 Examples:
-  sudo $0 --scenario 1 --nums 10                           # Default: NRI enabled, calculated offsets, ld-preload
-  sudo $0 --scenario 2 --nums 5 --mode vanilla             # NRI disabled
-  sudo $0 --scenario 1,2 --nums 20 --arch agx-orin         # AGX Orin, default mode
-  sudo $0 --scenario 1 --nums 10 --mode in-phase           # Test NRI hook with zero offsets, ld-preload
-  sudo $0 --scenario 1 --nums 10 --mode phase              # Full phase system (same as default)
-  sudo $0 --scenario 1 --nums 10 --mode phase --hook-mode oci-hook   # Full phase system with OCI hook
+  $0 --scenario 1 --nums 10                           # Default: NRI enabled, calculated offsets, ld-preload
+  $0 --scenario 2 --nums 5 --mode vanilla             # NRI disabled
+  $0 --scenario 1,2 --nums 20 --arch agx-orin         # AGX Orin, default mode
+  $0 --scenario 1 --nums 10 --mode in-phase           # Test NRI hook with zero offsets, ld-preload
+  $0 --scenario 1 --nums 10 --mode phase              # Full phase system (same as default)
+  $0 --scenario 1 --nums 10 --mode phase --hook-mode oci-hook   # Full phase system with OCI hook
+  $0 --scenario 1 --nums 3 --arch aadp --profile chain3 --duration 20
 
 Scenarios:
   1: Quick Deployment - Deploy all tasks once per run
   2: K3s Cluster Restart - Full cluster restart between runs
+
+Profiles:
+  full:   all benchmark tasks; requires the AADP full core map (logger=0, tasks=2..10)
+  chain3: sfm -> planner -> dasm; four-core validation profile (logger=0, tasks=1..3)
 EOF
 }
 
@@ -180,6 +230,26 @@ while [[ $# -gt 0 ]]; do
             fi
             shift 2
             ;;
+        --profile)
+            TASK_PROFILE="$2"
+            if [[ "$TASK_PROFILE" != "full" && "$TASK_PROFILE" != "chain3" ]]; then
+                log_error "Invalid profile: $TASK_PROFILE (must be full or chain3)"
+                exit 1
+            fi
+            shift 2
+            ;;
+        --duration)
+            EXEC_TIME="$2"
+            if ! [[ "$EXEC_TIME" =~ ^[1-9][0-9]*$ ]]; then
+                log_error "Invalid duration: $EXEC_TIME (must be a positive integer in seconds)"
+                exit 1
+            fi
+            shift 2
+            ;;
+        --setup-host-rt)
+            SETUP_HOST_RT=true
+            shift
+            ;;
         --help|-h)
             print_usage
             exit 0
@@ -212,6 +282,11 @@ done
 
 setup_environment() {
     log_info "Setting up environment for architecture: $ARCH"
+
+    if [ "$SETUP_HOST_RT" != true ]; then
+        log_info "Skipping host RT/CPU setup (K8s experiment does not require sudo)"
+        return 0
+    fi
 
     # Setup realtime environment
     log_info "Running realtime setup for $ARCH..."
@@ -381,16 +456,16 @@ deploy_logger() {
 }
 
 deploy_tasks() {
-    log_info "Deploying task deployments (20-28)..."
+    log_info "Deploying ${#TASK_MANIFESTS[@]} task deployments (profile: $TASK_PROFILE)..."
 
     # Create temporary combined YAML file
     local combined_yaml=$(mktemp)
     > "$combined_yaml"  # Empty the file
 
     # Process all YAML files and combine them
-    for yaml_file in "$K8S_DIR"/{20,21,22,23,24,25,26,27,28}-*.yaml; do
+    for filename in "${TASK_MANIFESTS[@]}"; do
+        local yaml_file="$K8S_DIR/$filename"
         if [ -f "$yaml_file" ]; then
-            local filename=$(basename "$yaml_file")
             local core="${CORE_ASSIGNMENTS[$filename]}"
 
             log_info "Processing $filename with core $core..."
@@ -478,6 +553,21 @@ collect_logs() {
 
     # Save events
     kubectl get events -n $NAMESPACE --sort-by='.lastTimestamp' > "$result_dir/k8s_events.txt" 2>&1 || true
+
+    # Preserve phase-system evidence alongside the CSVs. These files make it
+    # possible to verify hook injection and daemon T0 responses for a run
+    # without relying on the current cluster log buffer.
+    if kubectl get daemonset nri-phase-hook -n $NAMESPACE >/dev/null 2>&1; then
+        kubectl logs -n $NAMESPACE daemonset/nri-phase-hook -c nri-phase-hook \
+            > "$result_dir/nri-phase-hook.log" 2>&1 || true
+        kubectl logs -n $NAMESPACE daemonset/nri-phase-hook -c nri-core-binding \
+            > "$result_dir/nri-core-binding.log" 2>&1 || true
+    fi
+
+    if kubectl get daemonset phase-daemon -n $NAMESPACE >/dev/null 2>&1; then
+        kubectl logs -n $NAMESPACE daemonset/phase-daemon \
+            > "$result_dir/phase-daemon.log" 2>&1 || true
+    fi
 }
 
 clear_logs() {
@@ -526,8 +616,9 @@ run_scenario_1() {
         # Deploy tasks
         deploy_tasks
 
-        # Wait for pods (logger + 9 tasks = 10 pods)
-        if ! wait_for_pods 10 120; then
+        # Wait for logger plus the tasks selected by the profile.
+        local expected_pods=$((1 + ${#TASK_MANIFESTS[@]}))
+        if ! wait_for_pods "$expected_pods" 120; then
             log_error "Failed to start pods in run $run"
             failed_count=$((failed_count + 1))
             continue
@@ -628,7 +719,8 @@ run_scenario_2() {
 
     deploy_tasks
 
-    if ! wait_for_pods 10 120; then
+    local expected_pods=$((1 + ${#TASK_MANIFESTS[@]}))
+    if ! wait_for_pods "$expected_pods" 120; then
         log_error "Warmup failed"
         return 1
     fi
@@ -657,7 +749,7 @@ run_scenario_2() {
         clear_logs
 
         # Wait for pods to recover (K8s auto-redeploys)
-        if ! wait_for_pods 10 120; then
+        if ! wait_for_pods "$expected_pods" 120; then
             log_error "Pods failed to recover in run $run"
             failed_count=$((failed_count + 1))
             continue
@@ -716,9 +808,9 @@ main() {
 
     # Add suffix based on mode, hook mode (if applicable), and architecture
     if [ "$MODE" != "vanilla" ]; then
-        experiment_name="${experiment_name}_${MODE}_${HOOK_MODE}_${ARCH}"
+        experiment_name="${experiment_name}_${MODE}_${HOOK_MODE}_${ARCH}_${TASK_PROFILE}"
     else
-        experiment_name="${experiment_name}_${MODE}_${ARCH}"
+        experiment_name="${experiment_name}_${MODE}_${ARCH}_${TASK_PROFILE}"
     fi
 
     EXPERIMENTS_DIR="$EXPERIMENTS_BASE_DIR/$experiment_name"
@@ -729,6 +821,7 @@ main() {
     log_info "Mode: $MODE"
     log_info "Hook Mode: $HOOK_MODE"
     log_info "Architecture: $ARCH"
+    log_info "Task profile: $TASK_PROFILE"
     log_info "Scenarios: $SCENARIOS"
     log_info "Runs per scenario: $NUM_RUNS"
     log_info "Execution time per run: ${EXEC_TIME}s"
@@ -760,6 +853,8 @@ main() {
     # Prepare directories
     mkdir -p "$EXPERIMENTS_DIR"
     mkdir -p "$HOST_LOGS_DIR"
+
+    configure_task_profile
 
     local overall_success=0
     local overall_failed=0

@@ -28,7 +28,7 @@
 #include <stdbool.h>
 #include <errno.h>
 
-#include "phase_core.h"
+#include "phase_daemon_client.h"
 
 // Thread-local storage: track whether phase alignment has been performed
 static __thread bool phase_aligned = false;
@@ -87,16 +87,16 @@ int clock_nanosleep(clockid_t clock_id, int flags,
 
         DEBUG_LOG("First TIMER_ABSTIME clock_nanosleep() call detected for task: %s\n", task_name);
 
-        // Query phase daemon for T0 using phase_core
+        // Query phase daemon for the phase-aligned absolute release time.
         phase_alignment_result_t result;
-        if (phase_core_query_daemon(task_name, NULL, &result) != 0) {
+        if (phase_daemon_query(task_name, NULL, &result) != 0) {
             CRITICAL_LOG("WARNING: Failed to query phase daemon, skipping alignment\n");
             goto call_original;
         }
 
         // Calculate offset = T0 - original_request
         if (request != NULL) {
-            stored_offset_ns = phase_core_timespec_diff_ns(&result.t0, request);
+            stored_offset_ns = phase_time_diff_ns(&result.t0, request);
 
             DEBUG_LOG("Calculated offset (T0 - request): %ld ns\n", stored_offset_ns);
             DEBUG_LOG("  Original request: %ld.%09ld\n", request->tv_sec, request->tv_nsec);
@@ -126,7 +126,7 @@ call_original:
     // Apply stored offset for TIMER_ABSTIME calls (after first alignment)
     if (phase_aligned && (flags & TIMER_ABSTIME) && stored_offset_ns != 0 && request != NULL) {
         struct timespec adjusted_request;
-        phase_core_add_offset(request, (uint64_t)stored_offset_ns, &adjusted_request);
+        phase_time_add_ns(request, stored_offset_ns, &adjusted_request);
 
         DEBUG_LOG("Applying stored offset: %ld.%09ld -> %ld.%09ld (offset=%ld ns)\n",
                 request->tv_sec, request->tv_nsec,

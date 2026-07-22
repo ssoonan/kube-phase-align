@@ -14,7 +14,8 @@ const (
 	// Plugin name
 	PluginName = "phase-hook"
 
-	// Deployment modes
+	// Deployment modes. OCI is retained only for the container-level
+	// comparison experiment; LD_PRELOAD is the proposed production path.
 	DeploymentModeEnvVar = "PHASE_HOOK_MODE"
 	ModeOCIHook          = "oci-hook"
 	ModeLDPreload        = "ld-preload"
@@ -59,9 +60,9 @@ func getTargetNamespace() string {
 
 // PhaseHookPlugin implements NRI plugin for injecting phase alignment hooks
 type PhaseHookPlugin struct {
-	mode           string
-	ociHookPath    string
-	ldPreloadPath  string
+	mode            string
+	ociHookPath     string
+	ldPreloadPath   string
 	targetNamespace string
 }
 
@@ -69,9 +70,9 @@ type PhaseHookPlugin struct {
 func NewPhaseHookPlugin() *PhaseHookPlugin {
 	mode := getDeploymentMode()
 	p := &PhaseHookPlugin{
-		mode:           mode,
-		ociHookPath:    getOCIHookPath(),
-		ldPreloadPath:  getLDPreloadPath(),
+		mode:            mode,
+		ociHookPath:     getOCIHookPath(),
+		ldPreloadPath:   getLDPreloadPath(),
 		targetNamespace: getTargetNamespace(),
 	}
 
@@ -116,8 +117,8 @@ func (p *PhaseHookPlugin) RemovePodSandbox(ctx context.Context, pod *api.PodSand
 	return nil
 }
 
-// CreateContainer is called when a container is created
-// This is where we inject phase alignment hooks based on deployment mode
+// CreateContainer injects the proposed LD_PRELOAD interposer, or the legacy
+// OCI startContainer hook when explicitly selected for a comparison run.
 func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandbox, container *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error) {
 	// Check if this pod is in target namespace
 	if pod.GetNamespace() != p.targetNamespace {
@@ -154,9 +155,9 @@ func (p *PhaseHookPlugin) CreateContainer(ctx context.Context, pod *api.PodSandb
 	return adjust, nil, nil
 }
 
-// injectOCIHook injects OCI startContainer hook
+// injectOCIHook injects the legacy container-level comparison hook.
 func (p *PhaseHookPlugin) injectOCIHook(taskName string) *api.ContainerAdjustment {
-	log.Printf("[PhaseHookPlugin] Injecting OCI startContainer hook\n")
+	log.Printf("[PhaseHookPlugin] Injecting LEGACY OCI startContainer comparison hook\n")
 	log.Printf("[PhaseHookPlugin]   Hook binary: %s\n", p.ociHookPath)
 	log.Printf("[PhaseHookPlugin]   TASK_NAME=%s\n", taskName)
 

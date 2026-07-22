@@ -21,7 +21,7 @@ spec:
       containers:
       - name: lidar-grabber
         image: ghcr.io/snu-rtos/rtacc:latest
-        imagePullPolicy: Always
+        imagePullPolicy: IfNotPresent
         command: ["/app/main", "/app/config/tasks/lidar-grabber.yaml"]
         envFrom:
         - configMapRef:

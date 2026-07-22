@@ -1,21 +1,18 @@
 /*
- * Phase Core - Common logic for phase alignment
+ * Phase Daemon Client
  *
- * This module provides reusable functions for phase alignment across
- * different deployment modes (LD_PRELOAD and OCI Hook).
- *
- * Key Functions:
- *   - phase_core_query_daemon: Query phase daemon for T0 and phase offset
- *   - phase_core_add_offset: Add nanosecond offset to timespec (with overflow handling)
- *   - phase_core_timespec_diff_ns: Calculate timespec difference in nanoseconds
+ * UDS protocol client and time helpers shared by the active clock_nanosleep
+ * interposer and the legacy OCI startContainer comparison hook.
  */
 
-#ifndef PHASE_CORE_H
-#define PHASE_CORE_H
+#ifndef PHASE_DAEMON_CLIENT_H
+#define PHASE_DAEMON_CLIENT_H
 
 #include <stdint.h>
 #include <time.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 /*
  * Logging Macros
@@ -30,7 +27,7 @@
 
 // Critical messages: always print
 #define CRITICAL_LOG(fmt, ...) \
-    fprintf(stderr, "[PhaseCore] " fmt, ##__VA_ARGS__)
+    fprintf(stderr, "[PhaseDaemonClient] " fmt, ##__VA_ARGS__)
 
 // Debug messages: only print when PHASE_HOOK_DEBUG=1
 #define DEBUG_LOG(fmt, ...) do { \
@@ -70,9 +67,9 @@ typedef struct {
  * - Receives T0 (absolute time) and phase offset
  * - Retries up to 3 times with 100ms delay on failure
  */
-int phase_core_query_daemon(const char *task_name,
-                            const char *socket_path,
-                            phase_alignment_result_t *result);
+int phase_daemon_query(const char *task_name,
+                       const char *socket_path,
+                       phase_alignment_result_t *result);
 
 
 /**
@@ -85,9 +82,9 @@ int phase_core_query_daemon(const char *task_name,
  * Handles nanosecond overflow correctly:
  * - If nsec >= 1e9, increments sec and wraps nsec
  */
-void phase_core_add_offset(const struct timespec *base,
-                          uint64_t offset_ns,
-                          struct timespec *result);
+void phase_time_add_ns(const struct timespec *base,
+                       int64_t offset_ns,
+                       struct timespec *result);
 
 /**
  * Calculate offset between two timespecs (t1 - t0) in nanoseconds
@@ -96,7 +93,7 @@ void phase_core_add_offset(const struct timespec *base,
  * @param t0 Earlier time
  * @return Difference in nanoseconds (can be negative)
  */
-int64_t phase_core_timespec_diff_ns(const struct timespec *t1,
-                                    const struct timespec *t0);
+int64_t phase_time_diff_ns(const struct timespec *t1,
+                           const struct timespec *t0);
 
-#endif /* PHASE_CORE_H */
+#endif /* PHASE_DAEMON_CLIENT_H */

@@ -1,5 +1,5 @@
 /*
- * Test program for libphase_hook_main.so
+ * LEGACY test program for the abandoned libphase_hook_main.so prototype.
  *
  * Usage:
  *   gcc -o test_main_hook test_main_hook.c

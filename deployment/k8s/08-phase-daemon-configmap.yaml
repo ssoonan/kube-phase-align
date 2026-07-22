@@ -8,23 +8,14 @@ data:
   # Phase Offset Entries (microseconds)
   # ============================================
   # 하이퍼피리어드 경계로부터의 상대 시간 오프셋
-  # lidar-grabber.phase: "31400"
-  # localization.phase: "373900"
-  # ekf.phase: "3600"
-  # canbus-polling.phase: "2700"
-  # detection.phase: "184500"
-  # sfm.phase: "19500"
-  # lane.phase: "51700"
-  # planner.phase: "7000"
-  # dasm.phase: "0"
-  lidar-grabber.phase: "0"
-  localization.phase: "0"
-  ekf.phase: "0"
-  canbus-polling.phase: "0"
-  detection.phase: "0"
-  sfm.phase: "0"
-  lane.phase: "0"
-  planner.phase: "0"
+  lidar-grabber.phase: "31400"
+  localization.phase: "373900"
+  ekf.phase: "3600"
+  canbus-polling.phase: "2700"
+  detection.phase: "184500"
+  sfm.phase: "19500"
+  lane.phase: "51700"
+  planner.phase: "7000"
   dasm.phase: "0"
 
   # ============================================
@@ -40,49 +31,3 @@ data:
   lane.period: "66"
   planner.period: "15"
   dasm.period: "5"
-
-  # ============================================
-  # Hyperperiod Entries (milliseconds) [v2.0]
-  # ============================================
-  # 각 task가 속한 chain의 하이퍼피리어드
-  # Phase Daemon이 T0를 계산할 때 필요
-
-  # Chain 1: LiDAR Grabber → Localization → EKF → Planner
-  lidar-grabber.hyperperiod: "13200"
-  localization.hyperperiod: "13200"
-  ekf.hyperperiod: "13200"
-
-  # Chain 2: Canbus-polling → Localization → EKF → Planner
-  canbus-polling.hyperperiod: "1200"
-
-  # Chain 3: SFM → Planner
-  sfm.hyperperiod: "165"
-
-  # Chain 4: Lane Detection → Planner
-  lane.hyperperiod: "330"
-
-  # Chain 5: Detection → Planner
-  detection.hyperperiod: "600"
-
-  # Planner: Multiple chains의 SINK
-  # 여러 chain의 task들의 데이터를 수신하므로
-  # 가장 긴 hyperperiod 사용
-  planner.hyperperiod: "13200"
-  dasm.hyperperiod: "13200"
-
-  # ============================================
-  # Init Latency Entries (microseconds) [v3.0]
-  # ============================================
-  # Task 초기화 시간 (main hook에서 T0 계산 시 차감)
-  # Phase Daemon이 T0 - init_latency를 반환하여
-  # task가 정확히 T0에 execution을 시작하도록 함
-  detection.init-latency: "800"
-  lidar-grabber.init-latency: "800"
-  localization.init-latency: "800"
-  ekf.init-latency: "800"
-  canbus-polling.init-latency: "800"
-  sfm.init-latency: "800"
-  lane.init-latency: "800"
-  planner.init-latency: "800"
-  dasm.init-latency: "800"
-

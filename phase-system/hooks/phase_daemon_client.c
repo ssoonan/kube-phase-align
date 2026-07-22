@@ -1,11 +1,7 @@
-/*
- * Phase Core - Common logic for phase alignment
- *
- * Extracted from phase_client.c for reuse across deployment modes.
- */
+/* Phase daemon UDS client and time arithmetic helpers. */
 
 #define _GNU_SOURCE
-#include "phase_core.h"
+#include "phase_daemon_client.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,9 +36,9 @@ struct PhaseDaemonResponse {
 /**
  * Query phase daemon for T0 and phase offset
  */
-int phase_core_query_daemon(const char *task_name,
-                            const char *socket_path,
-                            phase_alignment_result_t *result) {
+int phase_daemon_query(const char *task_name,
+                       const char *socket_path,
+                       phase_alignment_result_t *result) {
     if (!task_name || !result) {
         CRITICAL_LOG("Invalid parameters\n");
         return -1;
@@ -143,9 +139,9 @@ int phase_core_query_daemon(const char *task_name,
 /**
  * Add nanosecond offset to timespec
  */
-void phase_core_add_offset(const struct timespec *base,
-                          uint64_t offset_ns,
-                          struct timespec *result) {
+void phase_time_add_ns(const struct timespec *base,
+                       int64_t offset_ns,
+                       struct timespec *result) {
     if (!base || !result) {
         return;
     }
@@ -154,7 +150,7 @@ void phase_core_add_offset(const struct timespec *base,
     int64_t base_ns = (int64_t)base->tv_sec * 1000000000L + (int64_t)base->tv_nsec;
 
     // Add offset
-    int64_t result_ns = base_ns + (int64_t)offset_ns;
+    int64_t result_ns = base_ns + offset_ns;
 
     // Convert back to timespec
     result->tv_sec = result_ns / 1000000000L;
@@ -170,8 +166,8 @@ void phase_core_add_offset(const struct timespec *base,
 /**
  * Calculate timespec difference in nanoseconds
  */
-int64_t phase_core_timespec_diff_ns(const struct timespec *t1,
-                                    const struct timespec *t0) {
+int64_t phase_time_diff_ns(const struct timespec *t1,
+                           const struct timespec *t0) {
     if (!t1 || !t0) {
         return 0;
     }

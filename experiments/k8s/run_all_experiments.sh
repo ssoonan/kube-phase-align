@@ -31,8 +31,8 @@ echo ""
 declare -a EXPERIMENTS=(
     "vanilla --nums 20 --mode vanilla --arch aadp"
     "phase-ld-preload --nums 20 --mode phase --arch aadp --hook-mode ld-preload"
-    "phase-oci-hook --nums 20 --mode phase --arch aadp --hook-mode oci-hook"
-    "in-phase-oci-hook --nums 20 --mode in-phase --arch aadp --hook-mode oci-hook"
+    "legacy-container-hook --nums 20 --mode phase --arch aadp --hook-mode oci-hook"
+    "legacy-in-phase-container-hook --nums 20 --mode in-phase --arch aadp --hook-mode oci-hook"
     "in-phase-ld-preload --nums 20 --mode in-phase --arch aadp --hook-mode ld-preload"
 )
 

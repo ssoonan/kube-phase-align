@@ -37,13 +37,13 @@ static_assert(sizeof(TaskHeader) == 36, "TaskHeader must be exactly 36 bytes");
  */
 struct AccumulatedChain {
     uint32_t chain_id;             // Chain identifier (1, 3, 4, 5)
-    uint32_t reserved;             // Reserved for future use
+    uint32_t source_task_id;       // Sequence number of the source job that started this chain
     uint64_t start_time;           // Chain start time (first SOURCE's timestamp)
 
-    AccumulatedChain() : chain_id(0), reserved(0), start_time(0) {}
+    AccumulatedChain() : chain_id(0), source_task_id(0), start_time(0) {}
 
-    AccumulatedChain(uint32_t id, uint64_t start)
-        : chain_id(id), reserved(0), start_time(start) {}
+    AccumulatedChain(uint32_t id, uint32_t source_id, uint64_t start)
+        : chain_id(id), source_task_id(source_id), start_time(start) {}
 } __attribute__((packed));
 
 static_assert(sizeof(AccumulatedChain) == 16, "AccumulatedChain must be exactly 16 bytes");
@@ -101,6 +101,7 @@ public:
         // 2. AccumulatedChain
         AccumulatedChain* chain = getChains();
         chain->chain_id = chain_id;
+        chain->source_task_id = static_cast<uint32_t>(sequence);
         chain->start_time = timestamp;
 
         return true;

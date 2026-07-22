@@ -145,7 +145,7 @@ void SinkWorkload::logE2ELatencies(uint32_t num_chains, const AccumulatedChain* 
                 data.task_name = config_.name;
                 data.chain_id = chain.chain_id;
                 data.chain_type = "FULL";
-                data.producer_task_id = 1;  // Would be extracted from chain data in full implementation
+                data.producer_task_id = chain.source_task_id;
                 data.planner_task_id = task_sequence_;
                 data.arrival_time_us = chain.start_time;
                 data.completion_time_us = completion_us;

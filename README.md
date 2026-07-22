@@ -8,17 +8,16 @@ end-to-end latency 변동을 평가하기 위한 연구 프로토타입입니다
 
 Kubernetes는 Pod와 container를 비결정적인 시각에 시작하므로 같은 workload와
 주기를 사용해도 task 사이의 상대 phase가 배포마다 달라질 수 있습니다. 이
-저장소의 제안 방식은 NRI(Node Resource Interface)로 task container에
-`LD_PRELOAD` library를 주입하고, 첫 job 이후의
-`clock_nanosleep(TIMER_ABSTIME)`을 가로채 두 번째 job부터 release를 공통 시간
-grid에 맞춥니다. WATERS 2019 기반 C++ task runtime은 이 방식을 검증하기 위한
-benchmark workload입니다.
+repository의 제안 방식은 NRI(Node Resource Interface)로 task container에 
+Phase-Aligning Interposer를 `LD_PRELOAD`로 주입하고, 첫 job의
+`clock_nanosleep(TIMER_ABSTIME)`을 hooking 하여 두 번째 job부터 release를 공통 시간
+grid에 맞춥니다. WATERS 2019 Challenge를 기반으로 C++ task runtime으로 이를 검증했습니다.
 
 ## 핵심 아이디어
 
 ```mermaid
 flowchart LR
-    CM[Phase offsets<br/>ConfigMap] -->|watch| DAEMON[Phase Daemon]
+    CM[Phase offsets<br/>ConfigMap] -->|watch| DAEMON[Phase Coordinator]
     KUBELET[kubelet / containerd] --> NRI[NRI plugin]
     NRI -->|mount hook library<br/>set LD_PRELOAD + TASK_NAME| TASK[Periodic task container]
     TASK -->|first absolute sleep| HOOK[clock_nanosleep interposer]
@@ -27,22 +26,17 @@ flowchart LR
 ```
 
 1. Task의 첫 job은 container가 준비되는 즉시 실행됩니다.
-2. NRI가 task source나 task image를 변경하지 않고 hook library와 환경변수를
+2. NRI가 task source나 task image를 변경하지 않고 interposer와 환경변수를
    container에 주입합니다.
-3. Hook은 첫 absolute sleep 요청 시 Phase Daemon에서 task의 period와 phase를
+3. Interposer은 첫 clock_nanosleep 요청 시 Phase Coordinator에서 task의 period와 phase를
    받아 다음 정렬 시각 `T0`를 계산합니다.
 4. 두 번째 job부터 기존 주기를 유지한 채 절대 phase에 정렬합니다.
 
-Phase Daemon의 현재 기준식은 다음과 같습니다.
+Phase Coordinator의 현재 기준식은 다음과 같습니다.
 
 ```text
 T0 = ceil(now / period_i) * period_i + phase_i
 ```
-
-이처럼 container 시작 전에 대기하는 대신 task 초기화가 끝난 뒤 release
-경계에서 정렬하므로, container startup latency가 task phase에 남기는 영향을
-줄이는 것이 목표입니다. 비교를 위해 legacy OCI `startContainer` hook도 함께
-제공합니다.
 
 ## 시스템 구성
 
@@ -51,7 +45,7 @@ T0 = ceil(now / period_i) * period_i + phase_i
 | C++ benchmark runtime | WATERS 2019 기반 SOURCE/MIDDLE/SINK task를 `SCHED_FIFO` 주기로 실행 |
 | NRI phase hook | 대상 Pod를 식별하고 hook library, `LD_PRELOAD`, `TASK_NAME`을 주입 |
 | `libphase_hook.so` | `clock_nanosleep(TIMER_ABSTIME)`을 interpose하여 release 시각 보정 |
-| Phase Daemon | ConfigMap의 task별 phase/period를 cache하고 UDS로 정렬 시각 제공 |
+| Phase Coordinator | ConfigMap의 task별 phase/period를 cache하고 UDS로 정렬 시각 제공 |
 | NRI core-binding plugin | Pod annotation의 `core-id`를 container cpuset에 반영 |
 | Logger와 분석 도구 | task/E2E latency를 CSV로 수집하고 run별 maximum data age(MDA)를 비교 |
 
@@ -68,7 +62,7 @@ CRD metadata로 phase를 자동 계산하기 위한 확장 지점이며 기본 �
 benchmark/          C++ real-time task runtime, task/hardware/phase 설정
 deployment/docker/  Benchmark와 logger container image, Docker Compose
 deployment/k8s/     K3s/Kubernetes 리소스와 배포 스크립트
-phase-system/       NRI plugins, LD_PRELOAD hook, Phase Daemon, controller 확장점
+phase-system/       NRI plugins, LD_PRELOAD hook, Phase Coordinator, controller 확장점
 experiments/        Native/Kubernetes 반복 실행과 결과 분석 도구
 scripts/setup/      CPU governor와 real-time host 환경 설정
 ```
@@ -268,16 +262,16 @@ K3s의 NRI plugin이 활성화되어 있고 `kubectl`로 cluster에 접근할 �
 
 ```bash
 # Baseline
-sudo ./experiments/k8s/run_k8s_experiments.sh \
+./experiments/k8s/run_k8s_experiments.sh \
   --scenario 1 --nums 3 --arch aadp --mode vanilla
 
 # Container-level comparison
-sudo ./experiments/k8s/run_k8s_experiments.sh \
+./experiments/k8s/run_k8s_experiments.sh \
   --scenario 1 --nums 3 --arch aadp \
   --mode phase --hook-mode oci-hook
 
 # Proposed task-level alignment
-sudo ./experiments/k8s/run_k8s_experiments.sh \
+./experiments/k8s/run_k8s_experiments.sh \
   --scenario 1 --nums 3 --arch aadp \
   --mode phase --hook-mode ld-preload
 ```
@@ -286,6 +280,20 @@ sudo ./experiments/k8s/run_k8s_experiments.sh \
 차이를 관찰합니다. `--scenario 2`는 각 run 사이에 K3s cluster를 재시작합니다.
 논문 규모의 실험은 모든 Pod가 준비된 뒤 120초 동안 측정하며 configuration별
 100회 반복하는 것을 기준으로 합니다.
+
+K8s runner 자체는 일반 사용자 `kubectl` context로 실행하며 `sudo`가 필요하지
+않습니다. host CPU governor/RT policy를 별도로 조정해야 할 때만
+`--setup-host-rt`을 명시합니다. 4-core RPi에서 injection을 기능 검증할 때는
+full profile 대신 다음처럼 Chain 3 전용 profile을 사용합니다.
+
+```bash
+./experiments/k8s/run_k8s_experiments.sh \
+  --scenario 1 --nums 3 --duration 15 --arch aadp \
+  --profile chain3 --mode phase --hook-mode ld-preload
+```
+
+`chain3` profile은 `logger=0`, `sfm=1`, `planner=2`, `dasm=3`으로 pinning하며,
+AADP의 full-chain 실험 기본값인 `full` profile을 변경하지 않습니다.
 
 ## 결과와 분석
 
@@ -329,7 +337,7 @@ chain별 maximum의 표준편차와 범위이며, 제안 방식은 반복 deploy
 | Hook mode | `deployment/k8s/12-nri-phase-hook-configmap.yaml` |
 | Task label | `type=task`, `app=<task-name>` |
 | Core binding | Pod template annotation `core-id` |
-| Phase Daemon socket | `/dev/shm/rtacc/phase-daemon.sock` |
+| Phase Coordinator socket | `/dev/shm/rtacc/phase-daemon.sock` |
 | Hook library | `/opt/nri/hooks/libphase_hook.so` |
 | Shared memory | `/dev/shm/rtacc` |
 | Logger | UDP `9999`, CSV output |

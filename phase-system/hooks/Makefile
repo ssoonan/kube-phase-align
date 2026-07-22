@@ -1,108 +1,78 @@
-# Makefile for Phase Hook System
+# Phase alignment hook build
 #
-# Builds both deployment modes for phase alignment:
-#   1. libphase_hook.so         - LD_PRELOAD library (clock_nanosleep hooking)
-#   2. phase-alignment-hook     - OCI startContainer hook (standalone binary)
+# Default/active target:
+#   libphase_hook.so       LD_PRELOAD clock_nanosleep interposer
 #
-# Usage:
-#   make              - Build all targets
-#   make hook         - Build libphase_hook.so only
-#   make oci-hook     - Build phase-alignment-hook only
-#   make install      - Install to /opt/nri/hooks/ (requires sudo)
-#   make clean        - Remove build artifacts
+# Legacy comparison target:
+#   phase-alignment-hook   OCI startContainer hook used as the paper's
+#                          container-level comparison configuration
 
-CC = gcc
-CFLAGS = -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE
+CC := gcc
+CFLAGS := -O2 -Wall -Wextra -std=c11 -I.
 
-# Core logic (shared between both modes)
-CORE_SRC = phase_core.c
-CORE_HDR = phase_core.h
-CORE_OBJ = phase_core.o
+CLIENT_SRC := phase_daemon_client.c
+CLIENT_HDR := phase_daemon_client.h
+CLIENT_OBJ := phase_daemon_client.o
 
-# LD_PRELOAD hook library (shared library)
-HOOK_LIB = libphase_hook.so
-HOOK_SRC = libphase_hook.c
-HOOK_OBJ = libphase_hook.o
-HOOK_LDFLAGS = -shared -ldl -lpthread
+HOOK_LIB := libphase_hook.so
+HOOK_SRC := libphase_hook.c
+HOOK_OBJ := libphase_hook.o
+HOOK_LDFLAGS := -shared -ldl -lpthread
 
-# OCI Hook binary (standalone executable)
-OCI_HOOK_BIN = phase-alignment-hook
-OCI_HOOK_SRC = oci_hook_main.c
-OCI_HOOK_OBJ = oci_hook_main.o
-OCI_HOOK_LDFLAGS = -lpthread
+LEGACY_OCI_BIN := phase-alignment-hook
+LEGACY_OCI_SRC := legacy/oci_hook_main.c
+LEGACY_OCI_OBJ := legacy_oci_hook_main.o
+LEGACY_OCI_LDFLAGS := -lpthread
 
-# Installation directory
-INSTALL_DIR = /opt/nri/hooks
+INSTALL_DIR := /opt/nri/hooks
 
-# Default target: build all
-all: $(HOOK_LIB) $(OCI_HOOK_BIN)
+# Production default: build only the proposed clock_nanosleep interposer.
+all: hook
 
-# Core object (shared by both targets)
-$(CORE_OBJ): $(CORE_SRC) $(CORE_HDR)
-	@echo "Compiling $(CORE_SRC)..."
-	$(CC) $(CFLAGS) -fPIC -c $(CORE_SRC) -o $(CORE_OBJ)
-
-# LD_PRELOAD hook library
 hook: $(HOOK_LIB)
 
-$(HOOK_LIB): $(CORE_OBJ) $(HOOK_OBJ)
-	@echo "Linking $(HOOK_LIB)..."
-	$(CC) $(HOOK_LDFLAGS) -o $(HOOK_LIB) $(CORE_OBJ) $(HOOK_OBJ)
-	@echo "Build complete: $(HOOK_LIB)"
-	@ls -lh $(HOOK_LIB)
+$(CLIENT_OBJ): $(CLIENT_SRC) $(CLIENT_HDR)
+	$(CC) $(CFLAGS) -fPIC -c $(CLIENT_SRC) -o $(CLIENT_OBJ)
 
-$(HOOK_OBJ): $(HOOK_SRC) $(CORE_HDR)
-	@echo "Compiling $(HOOK_SRC)..."
+$(HOOK_OBJ): $(HOOK_SRC) $(CLIENT_HDR)
 	$(CC) $(CFLAGS) -fPIC -c $(HOOK_SRC) -o $(HOOK_OBJ)
 
-# OCI Hook binary
-oci-hook: $(OCI_HOOK_BIN)
+$(HOOK_LIB): $(CLIENT_OBJ) $(HOOK_OBJ)
+	$(CC) $(HOOK_LDFLAGS) -o $(HOOK_LIB) $(CLIENT_OBJ) $(HOOK_OBJ)
 
-$(OCI_HOOK_BIN): $(CORE_OBJ) $(OCI_HOOK_OBJ)
-	@echo "Linking $(OCI_HOOK_BIN)..."
-	$(CC) $(OCI_HOOK_LDFLAGS) -o $(OCI_HOOK_BIN) $(CORE_OBJ) $(OCI_HOOK_OBJ)
-	@echo "Build complete: $(OCI_HOOK_BIN)"
-	@ls -lh $(OCI_HOOK_BIN)
+# Explicit legacy target, retained for comparison-experiment reproducibility.
+legacy: legacy-oci-hook
 
-$(OCI_HOOK_OBJ): $(OCI_HOOK_SRC) $(CORE_HDR)
-	@echo "Compiling $(OCI_HOOK_SRC)..."
-	$(CC) $(CFLAGS) -c $(OCI_HOOK_SRC) -o $(OCI_HOOK_OBJ)
+legacy-oci-hook: $(LEGACY_OCI_BIN)
 
-# Clean build artifacts
+oci-hook: legacy-oci-hook
+
+$(LEGACY_OCI_OBJ): $(LEGACY_OCI_SRC) $(CLIENT_HDR)
+	$(CC) $(CFLAGS) -c $(LEGACY_OCI_SRC) -o $(LEGACY_OCI_OBJ)
+
+$(LEGACY_OCI_BIN): $(CLIENT_OBJ) $(LEGACY_OCI_OBJ)
+	$(CC) $(LEGACY_OCI_LDFLAGS) -o $(LEGACY_OCI_BIN) $(CLIENT_OBJ) $(LEGACY_OCI_OBJ)
+
 clean:
-	@echo "Cleaning build artifacts..."
-	rm -f $(HOOK_LIB) $(OCI_HOOK_BIN) *.o
+	rm -f $(HOOK_LIB) $(LEGACY_OCI_BIN) *.o
 
-# Install all targets
-install: install-hook install-oci-hook
+install: install-hook
 
-# Install LD_PRELOAD hook only
 install-hook: $(HOOK_LIB)
-	@echo "Installing $(HOOK_LIB) to $(INSTALL_DIR)..."
 	mkdir -p $(INSTALL_DIR)
 	install -m 755 $(HOOK_LIB) $(INSTALL_DIR)/$(HOOK_LIB)
-	@echo "Installation complete:"
-	@ls -lh $(INSTALL_DIR)/$(HOOK_LIB)
 
-# Install OCI hook only
-install-oci-hook: $(OCI_HOOK_BIN)
-	@echo "Installing $(OCI_HOOK_BIN) to $(INSTALL_DIR)..."
+install-legacy-oci: $(LEGACY_OCI_BIN)
 	mkdir -p $(INSTALL_DIR)
-	install -m 755 $(OCI_HOOK_BIN) $(INSTALL_DIR)/$(OCI_HOOK_BIN)
-	@echo "Installation complete:"
-	@ls -lh $(INSTALL_DIR)/$(OCI_HOOK_BIN)
+	install -m 755 $(LEGACY_OCI_BIN) $(INSTALL_DIR)/$(LEGACY_OCI_BIN)
 
-# Uninstall all
-uninstall: uninstall-hook uninstall-oci-hook
+uninstall: uninstall-hook uninstall-legacy-oci
 
-# Uninstall LD_PRELOAD hook only
 uninstall-hook:
-	@echo "Removing $(HOOK_LIB)..."
 	rm -f $(INSTALL_DIR)/$(HOOK_LIB)
 
-# Uninstall OCI hook only
-uninstall-oci-hook:
-	@echo "Removing $(OCI_HOOK_BIN)..."
-	rm -f $(INSTALL_DIR)/$(OCI_HOOK_BIN)
+uninstall-legacy-oci:
+	rm -f $(INSTALL_DIR)/$(LEGACY_OCI_BIN)
 
-.PHONY: all hook oci-hook clean install install-hook install-oci-hook uninstall uninstall-hook uninstall-oci-hook
+.PHONY: all hook legacy legacy-oci-hook oci-hook clean install install-hook \
+	install-legacy-oci uninstall uninstall-hook uninstall-legacy-oci

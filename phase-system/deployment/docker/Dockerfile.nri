@@ -1,24 +1,27 @@
 # Dockerfile for NRI Phase Hook Plugin
-# Includes: libphase_hook.so + phase-alignment-hook + NRI plugins
+# Includes the active clock_nanosleep interposer, the OCI comparison hook,
+# and the NRI injection/core-binding plugins.
 
 # Stage 1: C Hook Builder
 FROM gcc:12 AS c-builder
 WORKDIR /build
 
-# Copy C source files (new structure with phase_core)
-COPY hooks/phase_core.c hooks/phase_core.h \
-     hooks/libphase_hook.c \
-     hooks/oci_hook_main.c ./
+# Active interposer and shared phase-daemon client.
+COPY hooks/phase_daemon_client.c hooks/phase_daemon_client.h \
+     hooks/libphase_hook.c ./
+
+# Legacy OCI startContainer hook is retained for comparison experiments.
+COPY hooks/legacy/oci_hook_main.c legacy/oci_hook_main.c
 
 # Build shared library (LD_PRELOAD mode)
-RUN gcc -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE -fPIC -c phase_core.c -o phase_core.o && \
-    gcc -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE -fPIC -c libphase_hook.c -o libphase_hook.o && \
-    gcc -shared -ldl -lpthread -o libphase_hook.so phase_core.o libphase_hook.o && \
+RUN gcc -O2 -Wall -Wextra -std=c11 -fPIC -c phase_daemon_client.c -o phase_daemon_client.o && \
+    gcc -O2 -Wall -Wextra -std=c11 -fPIC -c libphase_hook.c -o libphase_hook.o && \
+    gcc -shared -ldl -lpthread -o libphase_hook.so phase_daemon_client.o libphase_hook.o && \
     chmod 644 libphase_hook.so
 
-# Build OCI hook binary (OCI Hook mode)
-RUN gcc -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE -c oci_hook_main.c -o oci_hook_main.o && \
-    gcc -lpthread -o phase-alignment-hook phase_core.o oci_hook_main.o && \
+# Build the legacy OCI hook so the container-level comparison remains reproducible.
+RUN gcc -O2 -Wall -Wextra -std=c11 -I. -c legacy/oci_hook_main.c -o oci_hook_main.o && \
+    gcc -lpthread -o phase-alignment-hook phase_daemon_client.o oci_hook_main.o && \
     chmod 755 phase-alignment-hook
 
 # Stage 2: Go NRI Plugin Builder
@@ -29,13 +32,13 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Copy all Go sources
-COPY hooks/main.go ./
-COPY nri_core_binding.go ./
+# Copy NRI plugin entry points
+COPY cmd/nri-phase-hook/main.go ./nri-phase-hook/
+COPY cmd/nri-core-binding/main.go ./nri-core-binding/
 
 # Build both NRI plugins
-RUN CGO_ENABLED=0 GOOS=linux go build -o 01-nri-phase-hook main.go && \
-    CGO_ENABLED=0 GOOS=linux go build -o 02-nri-core-binding nri_core_binding.go
+RUN CGO_ENABLED=0 GOOS=linux go build -o 01-nri-phase-hook ./nri-phase-hook && \
+    CGO_ENABLED=0 GOOS=linux go build -o 02-nri-core-binding ./nri-core-binding
 
 # Stage 3: Runtime Image
 FROM alpine:3.18

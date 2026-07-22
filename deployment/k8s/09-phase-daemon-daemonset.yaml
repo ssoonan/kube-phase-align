@@ -20,7 +20,7 @@ spec:
       containers:
       - name: daemon
         image: ghcr.io/snu-rtos/rtacc:phase-daemon
-        imagePullPolicy: Always
+        imagePullPolicy: IfNotPresent
         command: ["/usr/local/bin/phase-daemon"]
         args:
         - "-namespace=rtacc"

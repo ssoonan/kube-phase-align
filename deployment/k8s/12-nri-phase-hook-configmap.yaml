@@ -12,8 +12,8 @@ data:
   # alignment into task containers.
   #
   # Available modes:
-  #   - "oci-hook":    Uses OCI startContainer hook (runs BEFORE container starts)
-  #   - "ld-preload":  Uses LD_PRELOAD mechanism (runs AFTER container starts)
+  #   - "ld-preload":  ACTIVE/PROPOSED. Hooks clock_nanosleep after task startup.
+  #   - "oci-hook":    LEGACY COMPARISON. Runs at startContainer before task startup.
   #
   # Change this value to switch between modes, then restart the DaemonSet:
   #   kubectl rollout restart daemonset -n rtacc nri-phase-hook

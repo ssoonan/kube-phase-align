@@ -15,8 +15,8 @@ OCI `startContainer` hook은 논문의 container-level 비교군을 재현하기
 |---|---|---|
 | `hooks/libphase_hook.c` | Active | `clock_nanosleep(TIMER_ABSTIME)` interposition |
 | `hooks/phase_daemon_client.*` | Active | Phase Daemon UDS 요청 및 timespec 계산 |
-| `hooks/main.go` | Active | task Pod에 library, `LD_PRELOAD`, `TASK_NAME` 주입 |
-| `nri_core_binding.go` | Active | Pod annotation을 container cpuset으로 변환 |
+| `cmd/nri-phase-hook` | Active | task Pod에 library, `LD_PRELOAD`, `TASK_NAME` 주입 |
+| `cmd/nri-core-binding` | Active | Pod annotation을 container cpuset으로 변환 |
 | `cmd/daemon`, `pkg/protocol` | Active | ConfigMap cache, T0 계산, UDS 응답 |
 | `api`, `internal/controller`, `pkg/phase`, `config` | Retained inactive | CRD task metadata 기반 phase 계산용 Kubebuilder controller |
 | `hooks/legacy/oci_hook_main.c` | Comparison | OCI `startContainer` 비교군 |
@@ -109,17 +109,18 @@ E2E 분석도 warm-up/첫 job을 제외해야 한다.
 
 ```text
 phase-system/
+├── cmd/
+│   ├── daemon/                     active Phase Daemon
+│   ├── nri-phase-hook/             NRI phase injection plugin
+│   └── nri-core-binding/           NRI cpuset plugin
 ├── hooks/
 │   ├── libphase_hook.c             active clock_nanosleep interposer
 │   ├── phase_daemon_client.c/.h    UDS client and time helpers
-│   ├── main.go                     NRI injection plugin
 │   ├── Makefile
 │   └── legacy/
 │       ├── oci_hook_main.c         buildable comparison hook
 │       ├── libphase_hook_main.c    archived main-hook prototype
 │       └── test_main_hook.c
-├── nri_core_binding.go
-├── cmd/daemon/                     active Phase Daemon
 ├── pkg/protocol/                   C/Go binary UDS protocol
 ├── api/, internal/controller/      retained Kubebuilder path
 ├── pkg/phase/                      retained phase calculator

@@ -1,7 +1,7 @@
 /*
- * Phase Hook - Main Function Hooking Implementation
+ * LEGACY ARCHIVE: Main Function Hooking Implementation
  *
- * This LD_PRELOAD library intercepts the main() function entry point
+ * This abandoned prototype intercepts the main() function entry point
  * to perform phase alignment before any task code runs.
  *
  * Usage:
@@ -13,7 +13,7 @@
  * 3. Sleep until T0 using clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)
  * 4. Call original main() function
  *
- * Advantages over clock_nanosleep/sched_setscheduler hooks:
+ * Historical rationale at the time of the prototype:
  * - Single hook point at startup (no per-call overhead)
  * - Phase alignment happens before TaskRunner initialization
  * - No need to modify system clock calls

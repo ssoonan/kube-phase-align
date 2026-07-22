@@ -241,8 +241,8 @@ func (r *RealtimeReconciler) convertToTaskSpecs(realtimes []phasesystemv1.Realti
 			Period:       int(realtime.Spec.Period), // Convert int32 to int
 			WCET:         realtime.Spec.WCET,
 			Dependencies: realtime.Spec.Dependencies,
-			WCRT:         realtime.Spec.WCRT,       // Direct assignment (may be nil)
-			Priority:     realtime.Spec.Priority,   // Direct assignment (may be nil)
+			WCRT:         realtime.Spec.WCRT,     // Direct assignment (may be nil)
+			Priority:     realtime.Spec.Priority, // Direct assignment (may be nil)
 		}
 
 		taskSpecs = append(taskSpecs, taskSpec)
@@ -253,14 +253,15 @@ func (r *RealtimeReconciler) convertToTaskSpecs(realtimes []phasesystemv1.Realti
 
 // convertOffsetsToConfigMap converts phase offsets and task specs to ConfigMap data
 // ConfigMap structure:
-// - task_name: "offset_in_microseconds" (e.g., "detection": "42000")
+// - task_name.phase: "offset_in_microseconds" (e.g., "detection.phase": "42000")
 // - task_name.period: "period_in_ms" (e.g., "detection.period": "200")
 func (r *RealtimeReconciler) convertOffsetsToConfigMap(phaseOffsets map[string]int, taskSpecs []*phase.TaskSpec) map[string]string {
 	data := make(map[string]string)
 
 	// Add phase offsets
 	for taskName, offset := range phaseOffsets {
-		data[taskName] = strconv.Itoa(offset)
+		phaseKey := fmt.Sprintf("%s.phase", taskName)
+		data[phaseKey] = strconv.Itoa(offset)
 	}
 
 	// Add task periods (used by daemon for T0 calculation)

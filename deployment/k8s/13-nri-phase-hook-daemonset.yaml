@@ -21,7 +21,7 @@ spec:
       initContainers:
       - name: install-hook
         image: ghcr.io/snu-rtos/rtacc:nri
-        imagePullPolicy: Always
+        imagePullPolicy: IfNotPresent
         command:
         - sh
         - -c
@@ -29,7 +29,7 @@ spec:
           echo "[NRI-PhaseHook] Installing phase hook binaries..."
           mkdir -p /host/opt/nri/hooks
 
-          # Copy hook binaries (both modes) - used by task containers
+          # Active interposer plus legacy OCI comparison binary.
           cp -v /opt/nri/hooks/libphase_hook.so /host/opt/nri/hooks/
           cp -v /opt/nri/hooks/phase-alignment-hook /host/opt/nri/hooks/
           chmod 644 /host/opt/nri/hooks/libphase_hook.so
@@ -37,7 +37,7 @@ spec:
 
           echo "[NRI-PhaseHook] Installation complete"
           echo "  LD_PRELOAD Library: /opt/nri/hooks/libphase_hook.so"
-          echo "  OCI Hook Binary: /opt/nri/hooks/phase-alignment-hook"
+          echo "  Legacy OCI Comparison Hook: /opt/nri/hooks/phase-alignment-hook"
           echo ""
           echo "Note: NRI plugins run inside DaemonSet container, not copied to host"
         volumeMounts:
@@ -50,7 +50,7 @@ spec:
       containers:
       - name: nri-phase-hook
         image: ghcr.io/snu-rtos/rtacc:nri
-        imagePullPolicy: Always
+        imagePullPolicy: IfNotPresent
         command: ["/opt/nri/plugins/01-nri-phase-hook"]
 
         # Environment from ConfigMap (mode switching)
@@ -75,7 +75,7 @@ spec:
       # Sidecar container: Run NRI Core Binding Plugin
       - name: nri-core-binding
         image: ghcr.io/snu-rtos/rtacc:nri
-        imagePullPolicy: Always
+        imagePullPolicy: IfNotPresent
         command: ["/opt/nri/plugins/02-nri-core-binding"]
         securityContext:
           privileged: true
