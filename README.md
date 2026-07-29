@@ -19,42 +19,42 @@ application release timing deterministic.
 
 ## Problem: Container startup changes application timing
 
-A Pod does not become an executing application in one atomic step. Its request
-passes through asynchronous control-plane watches and queues, node
-reconciliation, container-runtime setup, and application initialization. API
-load, scheduler and kubelet queueing, image and filesystem state, cgroup setup,
-and node contention make the duration of each stage variable.
+A Pod does not become a running container in one atomic step. Its request passes
+through asynchronous control-plane watches and queues, scheduling, node
+reconciliation, and container-runtime setup. API load, scheduler and kubelet
+queueing, image and filesystem state, cgroup setup, and node contention make the
+duration of these stages variable.
 
 ```mermaid
 sequenceDiagram
-    actor U as User / deployment controller
+    actor U as kubectl / deployment controller
     participant A as API server
     participant D as Control-plane database
     participant S as Scheduler
     participant K as Worker-node kubelet
     participant R as Container runtime
-    participant T as Task process
 
-    U->>A: Create Pod
-    A->>D: Persist desired state
-    D-->>S: Notify unscheduled Pod
-    S->>A: Bind Pod to a node
+    U->>A: Submit Pod specification
+    A->>D: Store new Pod
+    A-->>S: Notify unscheduled Pod
+    S->>A: Bind Pod to selected node
+    A->>D: Store binding
     Note over A,S: Variable scheduling latency
-    A-->>K: Notify Pod assigned to this node
-    K->>R: Reconcile Pod and request container creation
-    Note over K,R: Variable kubelet reconciliation latency
-    R->>R: Prepare image, filesystem, namespaces, and cgroups
-    Note over R: Variable container creation latency
-    R->>T: Start process
-    T->>T: Dynamic loading and application initialization
-    Note over T: Variable task initialization latency
-    T-->>K: Application begins periodic execution
+    A-->>K: Notify Pod assigned to node
+    K->>A: Read Pod specification
+    K->>R: Create Pod sandbox and containers
+    Note over A,K: Variable kubelet reconciliation latency
+    R->>R: Pull or resolve image and prepare runtime resources
+    Note over K,R: Variable container creation latency
+    R-->>K: Containers started
+    K->>A: Update Pod status
+    A->>D: Persist running status
 ```
 
-The total variation shifts each task's first release and therefore changes the
-relative phases among cooperating containers. Identical manifests and task
-periods can consequently produce different end-to-end timing after every
-deployment.
+The total container activation variation shifts the first release of the
+periodic workload inside each container and therefore changes the relative
+phases among cooperating containers. Identical manifests and periods can
+consequently produce different end-to-end timing after every deployment.
 
 The following CDF shows 100 launches of one Ubuntu 24.04 container on K3s on an
 automotive HPC platform.
@@ -86,12 +86,9 @@ configured timing under the task-level hook.
 
 | Component | Responsibility |
 |---|---|
-| NRI phase-hook plugin | Identifies task containers and modifies their OCI configuration without rebuilding their images |
+| NRI plugin | Identifies task containers and adjusts their OCI configuration to apply cpuset-based core pinning, mount the interposer, and inject `LD_PRELOAD` and task metadata |
 | Phase-aligning interposer | Hooks the task's periodic wait boundary and applies the aligned release time |
 | Phase Daemon | Caches per-task phase and period values and returns the next aligned release over a Unix-domain socket |
-| NRI core-binding plugin | Converts each Pod's `core-id` annotation into a container cpuset |
-| C++ benchmark | Models periodic sensing-to-processing workloads and records task and end-to-end timing |
-| Experiment tooling | Recreates deployments, collects CSV logs, and compares run-level latency distributions |
 
 The current implementation runs priority-based tasks with `SCHED_FIFO` and
 interposes the first
@@ -131,6 +128,17 @@ is used instead of `StartContainer`, see the
   boundary through absolute `clock_nanosleep()`. Applications using another
   periodic API need a corresponding interposer; `sched_yield()` under
   `SCHED_DEADLINE` is the planned equivalent.
+- The theoretical method for deriving phases across a task chain is not
+  implemented as part of the active system. Current experiments use phase
+  values supplied through a ConfigMap; the retained calculator/controller code
+  is an inactive prototype. A future Kubebuilder-based controller can implement
+  and validate the intended calculation from task metadata and write its results
+  to that ConfigMap.
+- `LD_PRELOAD` requires a dynamically linked executable and therefore does not
+  apply to a typical statically linked Go binary. The intended phase-controlled
+  workloads are native periodic real-time applications, which are commonly
+  implemented in C/C++ or dynamically linked runtime frameworks; Go is used
+  here for infrastructure components rather than for the periodic workload.
 
 ## Running the project
 

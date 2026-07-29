@@ -1,26 +1,37 @@
-# Phase-system images
+# Phase-system container images
 
-이 디렉터리는 phase-system의 image build만 담당한다. 전체 아키텍처와 K3s
-배포 절차는 [`../README.md`](../README.md)를 따른다. Kubernetes manifest의
-canonical 위치는 repository root의 `deployment/k8s/`다.
+This directory contains the image build definitions for the phase system. See
+the [Phase system guide](../README.md) for the architecture, NRI injection path,
+and K3s deployment workflow. The canonical Kubernetes manifests are located in
+the repository-level [`deployment/k8s/`](../../deployment/k8s/) directory.
 
 ## Images
 
 | Image tag | Contents |
 |---|---|
-| `ghcr.io/snu-rtos/rtacc:nri` | NRI injection/core-binding plugin, active LD_PRELOAD library, legacy OCI comparison hook |
-| `ghcr.io/snu-rtos/rtacc:phase-daemon` | ConfigMap watcher and UDS Phase Daemon |
+| `ghcr.io/snu-rtos/rtacc:nri` | Containerized NRI phase-injection and core-binding plugins, the active `LD_PRELOAD` interposer, and the legacy OCI comparison hook |
+| `ghcr.io/snu-rtos/rtacc:phase-daemon` | ConfigMap watcher, phase cache, and Unix-domain socket server |
 
-## Local ARM64 build
+The NRI image is deployed as a DaemonSet. Its init container copies the hook
+artifacts to `/opt/nri/hooks` on each node, while the NRI plugin containers
+remain in the DaemonSet Pod and communicate with containerd through the mounted
+NRI socket.
 
-Repository root에서 실행한다.
+## Build and import
+
+Run all commands from the repository root.
+
+Build both images for a local ARM64 node without pushing them:
 
 ```bash
 sudo ./phase-system/deployment/docker/build-images.sh \
   --target all --arch arm64 --no-push
 ```
 
-K3s containerd로 전달:
+Use `--arch amd64` for an AMD64 node. Build one image with `--target nri` or
+`--target daemon`.
+
+Import the locally built images into K3s containerd:
 
 ```bash
 sudo docker save -o /tmp/kube-phase-images.tar \
@@ -29,4 +40,5 @@ sudo docker save -o /tmp/kube-phase-images.tar \
 sudo k3s ctr images import /tmp/kube-phase-images.tar
 ```
 
-개별 target은 `--target nri` 또는 `--target daemon`으로 빌드한다.
+Continue with the
+[deployment instructions](../README.md#build-deploy-and-verify).

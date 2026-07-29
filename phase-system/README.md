@@ -1,241 +1,235 @@
-# Phase alignment system
+# Phase system
 
-Kubernetes가 container를 비결정적인 시각에 시작하더라도 주기 task의 release를
-절대 시각 기준 phase에 다시 정렬하는 시스템이다. Task image를 수정하지 않고
-NRI로 `LD_PRELOAD` library와 환경변수를 주입하며, benchmark의 첫 job 이후
-`clock_nanosleep()`을 가로채 두 번째 job부터 정렬한다.
+This directory implements the task-level alignment described in the repository
+[overview](../README.md). It turns a configured task phase into an effective
+application release phase after a container has started.
 
-현재 제안 방식은 **task-level `clock_nanosleep` library interposition**이다.
-OCI `startContainer` hook은 논문의 container-level 비교군을 재현하기 위해서만
-유지한다.
-
-## 구성과 상태
-
-| 경로 | 상태 | 역할 |
-|---|---|---|
-| `hooks/libphase_hook.c` | Active | `clock_nanosleep(TIMER_ABSTIME)` interposition |
-| `hooks/phase_daemon_client.*` | Active | Phase Daemon UDS 요청 및 timespec 계산 |
-| `cmd/nri-phase-hook` | Active | task Pod에 library, `LD_PRELOAD`, `TASK_NAME` 주입 |
-| `cmd/nri-core-binding` | Active | Pod annotation을 container cpuset으로 변환 |
-| `cmd/daemon`, `pkg/protocol` | Active | ConfigMap cache, T0 계산, UDS 응답 |
-| `api`, `internal/controller`, `pkg/phase`, `config` | Retained inactive | CRD task metadata 기반 phase 계산용 Kubebuilder controller |
-| `hooks/legacy/oci_hook_main.c` | Comparison | OCI `startContainer` 비교군 |
-| `hooks/legacy/libphase_hook_main.c` | Archived | 중단된 `__libc_start_main` interposition prototype |
-| `.devcontainer`, `Makefile`, `PROJECT`, `hack`, `test/e2e` | Retained inactive | Kubebuilder 개발 scaffold |
-
-Kubebuilder controller는 현재 `deployment/k8s/deploy-setup.sh`가 배포하지 않는다.
-향후 CRD나 Kubernetes API에서 task period, WCET, dependency 정보를 받아
-`phase-offsets` ConfigMap을 자동 생성하는 경로로 남겨 둔다. Controller가 만드는
-ConfigMap key는 현재 daemon protocol에 맞춰 `<task>.phase`, `<task>.period`를 쓴다.
-
-## Active architecture
+## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph CP[Control plane / configuration]
-        CRD[Realtime CRDs<br/>retained, not deployed] -. future .-> CTRL[Kubebuilder controller<br/>phase calculator]
-        STATIC[08-phase-daemon-configmap.yaml<br/>current source]
-        CTRL -. writes .-> CM[(phase-offsets ConfigMap)]
-        STATIC --> CM
+    subgraph Configuration
+        STATIC[Phase ConfigMap] --> DAEMON[Phase Daemon]
     end
-
-    subgraph NODE[Worker node]
-        CM -->|watch| DAEMON[Phase Daemon]
-        DAEMON -->|cache: phase, period| UDS[/phase-daemon.sock/]
+    subgraph Worker node
         KUBELET[kubelet / containerd] --> NRI[NRI phase-hook plugin]
-        ANN[Pod labels<br/>type=task, app=task-name] --> NRI
-        NRI -->|mount libphase_hook.so<br/>set LD_PRELOAD, TASK_NAME| TASK[Task container]
-        CORE[NRI core-binding plugin] -->|cpuset from core-id annotation| TASK
-        TASK -->|first absolute sleep request| LIB[clock_nanosleep interposer]
-        LIB -->|task name request| UDS
-        UDS -->|T0, phase| LIB
-        LIB -->|sleep until T0<br/>adjust later absolute sleeps| TASK
+        NRI -->|mount library; set LD_PRELOAD and TASK_NAME| TASK[Periodic task container]
+        DAEMON -->|UDS: phase and period| HOOK[clock_nanosleep interposer]
+        TASK -->|first absolute sleep| HOOK
+        HOOK -->|aligned second and later releases| TASK
+        CORE[NRI core-binding plugin] -->|cpuset from core-id| TASK
     end
 ```
 
-### Release sequence
-
-```mermaid
-sequenceDiagram
-    participant K as K3s/containerd
-    participant N as NRI plugin
-    participant T as Task process
-    participant L as libphase_hook.so
-    participant D as Phase Daemon
-
-    K->>N: CreateContainer(Pod labels)
-    N-->>K: LD_PRELOAD + TASK_NAME + library mount
-    K->>T: exec task
-    T->>T: first job and deferred initialization
-    T->>L: clock_nanosleep(TIMER_ABSTIME, original target)
-    L->>D: task-name over UDS
-    D-->>L: next phase-aligned T0
-    L->>L: store T0 - original target
-    L-->>T: wake at T0 (second job)
-    loop later jobs
-        T->>L: original absolute target
-        L-->>T: sleep until target + stored offset
-    end
-```
-
-Phase Daemon은 현재 다음 식을 사용한다.
+The Phase Daemon watches the `phase-offsets` ConfigMap and serves phase data over
+a Unix-domain socket. For task *i*, it returns the next aligned release time:
 
 ```text
 T0 = ceil(now / period_i) * period_i + phase_i
 ```
 
-- clock: `CLOCK_MONOTONIC`
-- `<task>.phase`: microseconds
-- `<task>.period`: milliseconds
-- socket: `/dev/shm/rtacc/phase-daemon.sock`
-- hook library on host/container: `/opt/nri/hooks/libphase_hook.so`
-- NRI socket: `/var/run/nri/nri.sock`
+The implementation uses `CLOCK_MONOTONIC`; phase values are microseconds and
+period values are milliseconds. The socket is
+`/dev/shm/rtacc/phase-daemon.sock`.
 
-`hyperperiod`와 `init-latency`는 현재 daemon이 사용하지 않으므로 active ConfigMap과
-문서에서 제거했다.
+### Components
 
-## 왜 sleep hook인가
+| Component | Responsibility | Status |
+|---|---|---|
+| `cmd/nri-phase-hook` | Selects task Pods and injects the library, `LD_PRELOAD`, and `TASK_NAME` | Active |
+| `hooks/libphase_hook.c` | Interposes `clock_nanosleep(TIMER_ABSTIME)` and applies the release offset | Active |
+| `hooks/phase_daemon_client.*` | Requests an aligned time and performs `timespec` calculations | Active |
+| `cmd/daemon`, `pkg/protocol` | Caches ConfigMap values and answers Unix-domain socket requests | Active |
+| `cmd/nri-core-binding` | Applies the Pod `core-id` annotation to the container cpuset | Active |
+| `hooks/legacy/oci_hook_main.c` | Container-level `startContainer` comparison hook | Comparison only |
+| `api`, `internal/controller`, `pkg/phase`, `config` | Prototype Kubebuilder path for future automatic phase calculation | Retained, not deployed |
 
-Container 생성 시각과 task가 첫 periodic sleep에 도달하는 시각 사이에는 image
-준비, process exec, runtime 초기화 같은 변동이 남아 있다. OCI
-`startContainer`에서 기다리면 이 변동보다 먼저 개입하므로 최종 task phase가
-다시 흔들린다. 반면 첫 job을 수행한 뒤의 sleep을 가로채면 startup 변동이 이미
-지나간 상태에서 다음 release를 절대 시각 grid에 맞출 수 있다.
+The standard deployment uses static values from
+[`deployment/k8s/08-phase-daemon-configmap.yaml`](../deployment/k8s/08-phase-daemon-configmap.yaml).
+The theoretical task-chain phase calculation is not implemented as part of the
+active system, and the retained prototype controller is not deployed. This path
+is an extension point for implementing and validating the intended calculation
+from CRD task metadata and writing the resulting phase and period values to the
+ConfigMap consumed by the daemon.
 
-Benchmark는 기본적으로 첫 job을 즉시 실행하므로 정렬 대상은 두 번째 job부터다.
-E2E 분석도 warm-up/첫 job을 제외해야 한다.
+### How the NRI plugin and hook are deployed
 
-## 소스 구조
+The NRI plugins are themselves containerized and deployed once per worker node
+by the `nri-phase-hook` DaemonSet. The image contains both Go NRI plugin
+binaries and the compiled interposer. An init container copies only the hook
+artifacts from the image to the node's `/opt/nri/hooks` through a `hostPath`
+volume. The main phase-hook container and the core-binding sidecar remain inside
+the DaemonSet Pod and communicate with containerd through the host NRI socket.
+
+When containerd asks the phase-hook plugin to create a labelled task container,
+the plugin adds `LD_PRELOAD` and `TASK_NAME` to its OCI configuration and
+requests a read-only bind mount from the node's hook path to the same path in the
+task container. The dynamic loader can then load the interposer even though the
+original task image does not contain it.
+
+```mermaid
+flowchart LR
+    subgraph DS["nri-phase-hook DaemonSet Pod (one per node)"]
+        IMAGE["NRI image<br/>plugins + hook artifacts"]
+        INIT["install-hook<br/>init container"]
+        PHASE["phase-hook<br/>NRI plugin container"]
+        CORE["core-binding<br/>NRI plugin sidecar"]
+        IMAGE --> INIT
+        IMAGE --> PHASE
+        IMAGE --> CORE
+    end
+
+    INIT -->|copy through hostPath| HOSTHOOK["Node filesystem<br/>/opt/nri/hooks/libphase_hook.so"]
+    PHASE <-->|CreateContainer over mounted socket| NRISOCK["Node NRI socket<br/>/var/run/nri/nri.sock"]
+    CORE <--> NRISOCK
+    NRISOCK <--> RUNTIME["containerd"]
+    PHASE -->|add LD_PRELOAD, TASK_NAME,<br/>and read-only bind mount| RUNTIME
+    HOSTHOOK -->|bind mount requested in OCI config| TASK["Task container<br/>/opt/nri/hooks/libphase_hook.so"]
+    RUNTIME --> TASK
+    TASK <-->|UDS request| DAEMON["Phase Daemon"]
+```
+
+This two-step copy-and-mount path is necessary because the NRI plugin is
+containerized, while the bind-mount source used by the node's container runtime
+must exist in the node filesystem.
+
+### Release sequence
+
+1. The NRI plugin injects the hook into a Pod labelled `type=task`.
+2. The task process runs its first job and deferred initialization normally.
+3. On the first absolute sleep request, the interposer asks the daemon for `T0`.
+4. The task wakes for its second job at `T0`; later absolute sleeps retain the
+   same offset from the application's original schedule.
+
+## Why task-level hooking
+
+### Why `StartContainer` is not enough
+
+`StartContainer` is a container lifecycle event, not an application release
+event. Process execution, dynamic loading, runtime initialization, and work done
+before the periodic loop still occur after that event. Their variable duration
+reintroduces phase error between the container hook and the first task release.
+The OCI hook is therefore retained as a comparison path, not as the proposed
+alignment mechanism.
+
+### Why the first sleep after the first job is the right hook point
+
+The benchmark's first job starts immediately. By its first absolute sleep,
+startup and deferred initialization have already happened, while the application
+has not yet committed to its second periodic release. Aligning that sleep places
+the second and all later jobs on the configured global grid without modifying the
+task code. Analysis must exclude the first, intentionally unaligned job.
+
+The active implementation requires a periodic `SCHED_FIFO` application that
+uses `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, ...)`. The design is tied
+to the post-job release boundary rather than to that one API: a future
+`SCHED_DEADLINE` path can interpose the first `sched_yield()` boundary, obtain
+the same aligned `T0`, and then allow normal deadline-periodic releases to
+continue. That path is not implemented or evaluated here. The benchmark-specific
+timing and message model are documented in [Benchmark](../benchmark/README.md).
+
+## Source layout
 
 ```text
 phase-system/
-├── cmd/
-│   ├── daemon/                     active Phase Daemon
-│   ├── nri-phase-hook/             NRI phase injection plugin
-│   └── nri-core-binding/           NRI cpuset plugin
-├── hooks/
-│   ├── libphase_hook.c             active clock_nanosleep interposer
-│   ├── phase_daemon_client.c/.h    UDS client and time helpers
-│   ├── Makefile
-│   └── legacy/
-│       ├── oci_hook_main.c         buildable comparison hook
-│       ├── libphase_hook_main.c    archived main-hook prototype
-│       └── test_main_hook.c
-├── pkg/protocol/                   C/Go binary UDS protocol
-├── api/, internal/controller/      retained Kubebuilder path
-├── pkg/phase/                      retained phase calculator
-├── config/                         CRD/RBAC/controller manifests
-└── deployment/docker/              NRI and daemon images
+├── cmd/                 Phase Daemon and NRI plugins
+├── hooks/               Active interposer and daemon client
+├── hooks/legacy/        OCI comparison and archived prototypes
+├── pkg/protocol/        C/Go Unix-domain socket protocol
+├── api/, internal/      Retained Kubebuilder controller path
+├── config/              CRD/RBAC/controller manifests
+└── deployment/docker/   NRI and daemon image definitions
 ```
 
-Kubernetes 배포 매니페스트는 repository 상위의 `deployment/k8s/`가 canonical
-위치다.
+Kubernetes manifests are canonically located in [`../deployment/k8s/`](../deployment/k8s/).
+The legacy hook inventory is in [`hooks/legacy/README.md`](hooks/legacy/README.md).
 
-## 빌드
+## Build, deploy, and verify
 
-Active hook만 빌드:
+Run every command in this section from the repository root, not from inside
+`phase-system/`.
+
+Build the active hook:
 
 ```bash
 make -C phase-system/hooks clean all
 ```
 
-OCI 비교 hook까지 빌드:
+Build the OCI comparison hook when needed:
 
 ```bash
 make -C phase-system/hooks legacy-oci-hook
 ```
 
-Go 코드 검사:
+Compile and test the self-contained active Go packages:
 
 ```bash
-cd phase-system
-go test ./...
+go -C phase-system test ./pkg/... ./cmd/...
 ```
 
-ARM64 local image 빌드:
+The retained Kubebuilder controller suite also requires Kubernetes envtest
+binaries. Its Make target installs those assets before running the suite:
 
 ```bash
-sudo ./phase-system/deployment/docker/build-images.sh \
-  --target all --arch arm64 --no-push
+make -C phase-system test
 ```
 
-NRI image는 proposed library와 OCI 비교 binary를 모두 포함한다. 기본 mode는
-`ld-preload`다.
-
-## K3s 배포
-
-로컬 Docker image를 K3s containerd에 전달한다.
+Build ARM64 images locally and import them into K3s:
 
 ```bash
-sudo docker save -o /tmp/kube-phase-images.tar \
-  ghcr.io/snu-rtos/rtacc:nri \
-  ghcr.io/snu-rtos/rtacc:phase-daemon
+sudo ./phase-system/deployment/docker/build-images.sh --target all --arch arm64 --no-push
+sudo docker save -o /tmp/kube-phase-images.tar ghcr.io/snu-rtos/rtacc:nri ghcr.io/snu-rtos/rtacc:phase-daemon
 sudo k3s ctr images import /tmp/kube-phase-images.tar
 ```
 
-상위 K8s manifest는 local image를 우선 사용할 수 있도록
-`imagePullPolicy: IfNotPresent`를 사용한다.
+See the [phase-system image guide](deployment/README.md) for individual image
+targets and architecture options.
+
+Deploy the system:
 
 ```bash
 ./deployment/k8s/deploy-setup.sh --enable-nri --enable-phase-daemon
 ```
 
-Task Pod에는 다음 label이 모두 있어야 한다.
+A task Pod needs `type=task` and `app=<task-name>` labels. Set the optional CPU
+binding through the Pod-template annotation `core-id: "3"`.
 
-```yaml
-metadata:
-  labels:
-    app: sfm
-    type: task
-```
-
-Core binding은 Pod template annotation으로 지정한다.
-
-```yaml
-metadata:
-  annotations:
-    core-id: "3"
-```
-
-## Mode와 비교군
-
-| 설정 | NRI | Phase Daemon | Hook point | 용도 |
-|---|---:|---:|---|---|
-| `vanilla` | off | off | 없음 | 무보정 baseline |
-| `phase + oci-hook` | on | on | OCI `startContainer` | legacy container-level 비교군 |
-| `phase + ld-preload` | on | on | 첫 absolute `clock_nanosleep` | 제안 방식 |
-| `in-phase` | on | on | 선택한 hook | phase=0 injection 자체 진단 |
-
-`phase` mode는 controller를 자동 실행해 phase를 계산한다는 뜻이 아니다. 현재는
-`deployment/k8s/08-phase-daemon-configmap.yaml`에 기록된 phase를 사용한다.
-
-## 확인과 문제 해결
+Verify injection and daemon health:
 
 ```bash
-kubectl get pods -n rtacc -o wide
 kubectl logs -n rtacc daemonset/nri-phase-hook -c nri-phase-hook
-kubectl logs -n rtacc daemonset/nri-phase-hook -c nri-core-binding
 kubectl logs -n rtacc daemonset/phase-daemon
-sudo k3s ctr images ls | grep ghcr.io/snu-rtos/rtacc
-ls -l /run/nri/nri.sock /opt/nri/hooks/libphase_hook.so
+kubectl exec -n rtacc deploy/sfm -- sh -c 'printf "LD_PRELOAD=%s TASK_NAME=%s\\n" "$LD_PRELOAD" "$TASK_NAME"'
 ```
 
-Task container에서 injection을 확인한다.
+### Run comparison experiments
+
+Use the Kubernetes runner to compare the baseline, container-level hook, and
+proposed task-level hook. Start with a small number of repetitions:
 
 ```bash
-kubectl exec -n rtacc deploy/sfm -- sh -c \
-  'printf "LD_PRELOAD=%s TASK_NAME=%s\n" "$LD_PRELOAD" "$TASK_NAME"'
+# Baseline
+./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 3 --arch aadp --mode vanilla
+
+# Container-level comparison
+./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 3 --arch aadp --mode phase --hook-mode oci-hook
+
+# Proposed task-level alignment
+./experiments/k8s/run_k8s_experiments.sh --scenario 1 --nums 3 --arch aadp --mode phase --hook-mode ld-preload
 ```
 
-## 정리한 파일
+`scenario 1` recreates task and logger Deployments for every run; `scenario 2`
+also restarts the K3s cluster between runs. Results are written under
+`experiments/experiment_<timestamp>_<mode>_<hook>_<arch>/`. Compare run-level
+MDA distributions with:
 
-다음은 현재 코드와 맞지 않아 삭제했다.
+```bash
+python experiments/analysis/chain_comparison_analysis.py \
+  experiments/<vanilla> \
+  experiments/<legacy-oci-hook> \
+  experiments/<proposed-ld-preload>
+```
 
-- `lop_logic.py`: controller의 Go calculator와 중복되는 미참조 Python 초안
-- `scripts/test-daemon.sh`: 존재하지 않는 `cmd/test-client` 참조
-- `scripts/test-k3s.sh`, `test/phase-daemon-poc.yaml`: 이동 전 Dockerfile과 오래된 POC 참조
-- 오래된 phase-offset sample 문서/YAML: daemon에 없는 hyperperiod 동작을 설명
-- `phase-system/.github/workflows`: monorepo의 중첩 `.github`라 GitHub Actions에서 실행되지 않음
-
-Main hook과 OCI hook은 삭제하지 않았다. 세부 상태는
-[`hooks/legacy/README.md`](hooks/legacy/README.md)에 기록했다.
+Use `--profile chain3` for a four-core functional check; the default `full`
+profile targets the complete task set. For native benchmark execution, see
+[Benchmark](../benchmark/README.md).
