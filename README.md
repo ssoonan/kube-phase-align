@@ -1,6 +1,6 @@
 # kube-phase-align
 
-> Non-intrusive phase alignment for containerized periodic real-time workloads on Kubernetes.
+> Non-intrusive phase alignment (execution control) for containerized periodic real-time workloads on Kubernetes.
 
 Software-defined vehicles (SDVs) and robots increasingly decompose sensing,
 localization, planning, and control into independently deployable containers.
